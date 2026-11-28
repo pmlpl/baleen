@@ -207,11 +207,10 @@ function onDragStart(event: DragEvent, note: NoteListItem): void {
     'application/x-baleen-note',
     JSON.stringify({ id: note.id, spine: spineColor(note.id) }),
   )
-  // 自定义拖影:竖着的小书(左缘书脊色+衬线题签),像把书从架上抽出来拎着走
+  // 自定义拖影:一张无字空白小书(左缘书脊色),像把书从架上抽出来拎着走
   const ghost = document.createElement('div')
   ghost.className = 'drag-book-ghost'
   ghost.style.setProperty('--spine', spineColor(note.id))
-  ghost.textContent = note.title
   document.body.appendChild(ghost)
   data.setDragImage(ghost, 24, 33)
   draggingId.value = note.id

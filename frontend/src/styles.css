@@ -1035,25 +1035,17 @@ a.sec-link {
 }
 
 /* 拖书自定义拖影(LibraryView dragstart 临时挂到 body,仅作 setDragImage 快照):
-   一张「抽出来的书」小卡——左缘书脊色 + 衬线题签,像把书从架上抽出来拎着走 */
+   一张无字空白小书——左缘书脊色,像把书从架上抽出来拎着走 */
 .drag-book-ghost {
   position: fixed;
   top: -220px;
   left: -220px;
   width: 48px;
   height: 66px;
-  padding: 6px 8px 6px 13px;
   border: 1px solid var(--line);
   border-radius: 4px 10px 10px 4px;
   background: linear-gradient(180deg, #fffdf8, #f4efe3);
   box-shadow: 0 12px 24px rgba(45, 40, 32, 0.35);
-  color: var(--ink);
-  font-family: var(--font-serif);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.45;
-  text-align: center;
-  overflow: hidden;
   transform: rotate(-3deg);
 }
 
