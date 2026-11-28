@@ -10,10 +10,11 @@
 
 ## 📌 当前状态速览（★ 新会话只读这一节就够，维护者：协调方）
 
-**最后更新**：2026-11-28（存笔记两段 LLM 等待补加载反馈；此前同日：流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
+**最后更新**：2026-11-28（拖书拖影去字;此前同日：存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
 
 | 日期 | 批次 | 一句话 | pytest |
 |---|---|---|---|
+| 2026-11-28 | 拖书拖影去字 | 主人现场:「被拉过来的书本不要显示文字会更好看」——书架 dragstart 自绘拖影原带竖排书名题签。改=不写 textContent,拖影只留空白小书卡(书脊色+纸面渐变+倾斜);CSS 题签排版六项死样式(padding/font/color/line-height/text-align/overflow)一并清;列表卡与书架书两入口共用一个 onDragStart 一次全生效;探针实拍 textContent 空串 | 743 |
 | 2026-11-28 | 存笔记等待补加载反馈 | 主人现场:点「存为笔记」到「涉及 X 个主题」出现前零反馈(planningNote 只挡重入,模板无渲染),执行段(选完方案→成文,更长)也只有按钮变灰。修=复用思考中 thinking-strip 习语,一处渲染两状态(正在提炼可整理的主题…/正在生成笔记…),aria-live 同款;纯模板 6 行零新样式 | 743 |
 | 2026-11-28 | 流式中途断流带真实原因上抛 | 自制网关 429 诊断(池限流,日志 §6)收口可诊断性:LLM 网络层异常在 client.chat_stream 统一包装成 LLMError 子类带原因上抛(开流连接失败/读流中断 IncompleteRead/读超时「X 秒无新增数据」——此前裸抛 OSError,agent 的 except LLMError 接不住,SSE 端点只报通用兜底「流式回答中断,请重试」,真实原因全吞);agent 流式已放行增量后失败改重抛不回落(回落=决策树重播一份新答案接在已放行文本后=重复正文事故),零增量回落语义不变;+7 测,双库 743 同口径 | 743 |
 | 2026-11-28 | 理科交互演示:```demo 围栏+沙箱+笔记导出 | 主人拍板:问任何理科模型/实验/数学内容都能生成交互演示(宽域,不止经典实验),导出笔记里同样可交互。联网调研(Claude Artifacts 沙箱/MicroSims arXiv 2511.19864/OSP 主提示词)三方收敛=单文件自包含 vanilla HTML 进沙箱;配方=iframe sandbox「allow-scripts 刻意不给 same-origin」(不透明源,模型代码出不了沙箱)+srcdoc 注入 CSP(default-src 'none' 网络全禁)+postMessage 单向高度通道(父页按 event.source 对号入座,伪造消息被 liveFrames 拒);FORMAT_GUIDE 宽域正触发(物理/数学/化学/生物…凡动态过程/调参/空间结构)+OSP 实战硬约束(零外部资源/播放暂停重置/高≤450px/科学规律红线/禁 alert);summarizer+organizer 两处点名 demo 围栏整块保留;新增 noteExport.ts 笔记导出=自包含 HTML(渲染完 DOM 快照零重复,图片 data URI,demo srcdoc 原样复生,KaTeX/宋体 CDN 离线优雅退化);探针 **14/14** 全绿(帧内交互/高度协议/CSP 拦 fetch/不透明源禁 parent+localStorage/截断与非 HTML 双退化/**```html 完整文档自动提升为沙箱+片段保持代码块**/导出四要素);活体冒烟 2/2 达标(小孔成像+二次函数,六项自包含检查全绿;首跑模型写 ```html 不守围栏名→prompt 收紧+渲染端自动提升双修);vue-tsc+build 绿 | 736 |
