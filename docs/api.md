@@ -1,4 +1,4 @@
-# API 契约 v46
+# API 契约 v47
 
 > **版本号以文末「变更记录」的最新一条为准**（2026-11-07 校正：头部曾长期停留在 v3）。
 > 改任何字段都必须同时升这里和变更记录的版本号。
@@ -239,13 +239,19 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
   "total": 9,
   "items": [
     { "id": 7, "title": "读书笔记", "lang": null, "tags": [],
-      "quality": "core", "status": "active", "source_id": 12,
+      "quality": "core", "cover_key": null, "status": "active", "source_id": 12,
       "chunk_count": 18, "created_at": "2026-10-29T01:20:00+08:00" }
   ]
 }
 ```
 
 按 `created_at DESC`。`chunk_count` 是**父块数**（section 数），不是子块。
+
+> **`cover_key`（v47 封面批）**：AI 封面图的 media key（64 位 hex），前端拼
+> `/api/media/{key}` 取竖版封面图（国风水墨，1024x1536）；`null` = 未生成（生图三件套
+> 没配齐或生成失败），书架走 CSS 假封面。笔记创建后由导入管线自动生成（~20s 后落库），
+> 三条创建路（文件导入/视频转笔记/QA 存笔记）全收口一处；存量用
+> `backend/scripts/backfill_covers.py` 回填。
 
 > **`lang` / `tags` 现在实测是 `null` / `[]`** —— 导入侧还没做语言识别和打标签，不是接口的锅。
 > 前端别拿 `lang === 'zh'` 做分支判断。
@@ -255,7 +261,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 ```json
 {
   "id": 7, "title": "读书笔记", "lang": null, "tags": [],
-  "quality": "core", "status": "active", "source_id": 12,
+  "quality": "core", "cover_key": null, "status": "active", "source_id": 12,
   "markdown": "# 第一章 概述
 
 父块全文……",
@@ -704,7 +710,8 @@ DB charter 优先于内置默认（`resolve_charter`：DB → DEFAULT_CHARTER；
 ## 变更记录
 
 | 日期 | 版本 | 变更 |
-|---|---|---|
+|---|---|---|---|
+| 2026-11-29 | v47 | **笔记封面（无新端点）**：`GET /api/notes` 与 `GET /api/notes/{id}` 新增 `cover_key`（迁移 0023 `notes.cover_key`，Text nullable）。AI 生成的竖版封面图（国风水墨，1024x1536，`GET /api/media/{key}` 公开取图，`watermark=false`）；`null` = 未生成（三件套没配齐/失败），前端降级 CSS 假封面。**自动生成**：笔记创建后导入管线钩子（文件导入/视频转笔记/QA 存笔记三路全收口于唯一创建点；`_finish` 标 job done 之后 best-effort，失败只留日志绝不影响导入；sha 去重短路不重触发）。存量回填 `backend/scripts/backfill_covers.py`（幂等可续跑）。+13 测（cover 单测 12 + 管线钩子功能 1），基线 762→**775** |
 | 2026-11-29 | v46 | **设置接口加生图模型三件套 + 问答/笔记生图（无新端点）**。①`GET/PUT /api/settings` 新增入参 `img_base_url`/`img_api_key`/`img_model` 与出参 `image_base_url`/`image_model`/`image_api_key_set`/`image_api_key_tail`（迁移 0022；key 照旧只回掩码与末 4 位，空串=保持不变；三项没配齐生图整体关闭——按张计费，防半配置误烧钱）。②问答回答文本新增 ```img 围栏契约：LLM 仅在用户明确要图时输出（每轮最多 1 张），后端**落库前**兑现为 `![alt](/api/media/{64hex})`（未配置/失败/超限降级为 `>` 引用行，答案永不因生图失败而失败）；流式在生成每张图前发 `status` 事件（「正在生成图片(1/1)…」），`delta`/`done` 语义不变。③前端 markdown 新增图片渲染（src 白名单：`/api/media/{64hex}` 与 `data:image/*`；外链/伪协议退字面文本防注入）。④存笔记携带：`/api/media/{key}` 形态图片经整理链保留、md_parser 直接复用 key——**零二次下载、零二次生图费用**。+17 测（设置 2 + client/materialize 11 + 存笔记图片链 4），基线 743→**760** |
 | 2026-11-28 | v45 | **流式 `error.detail` 必带真实原因**（2026-11-28 自制网关 429 诊断定案）：LLM 网络层异常（开流连接失败 / 读流中断 IncompleteRead / 读超时「X 秒无新增数据」）在 client.chat_stream 统一包装成 LLMError 子类带原因上抛——此前裸抛 OSError，agent 的 except LLMError 接不住，SSE 端点只能报通用兜底「流式回答中断,请重试」。agent 流式已放行正文增量后失败改**重抛不回落**（回落=决策树重播一份新答案接在已放行文本后=重复正文事故）；零增量回落语义不变。+7 测（client 5 + agent 2），双库 743 同口径 |
 | 2026-11-27 | v44 | **SSE `meta` 事件移除 `used_web` 字段**（挂账②收口：C1 批时点语义刻意未统一——agent 模式下 meta 时点真值结构性未知、恒 False，决策树模式下是预检时点值，同一字段两种语义且前端零消费）。移除后唯一真源 = 终值：非流式 `ChatResponse.used_web` 照旧，流式看 `done` 的 `assistant_message.citations`（带 url 即联网轮），口径天然一致。等价性测试同步改写（原「契约差异各自钉住」注释随之作废）+ 补流式侧「agent 回落+联网」API 级测试（原批欠账） |
