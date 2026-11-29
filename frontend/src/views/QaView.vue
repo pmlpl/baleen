@@ -873,6 +873,13 @@ function openCitation(c: { note_id: number | null; url: string | null }): void {
 
 /** 答案正文点击委托:点 [n]/[W n] 徽章 → 直接跳到该出处(库内笔记本页打开,联网出处开新窗) */
 function onAnswerClick(m: ChatMessage, event: MouseEvent): void {
+  // 图片灯箱(封面批同日尾巴):md-img 点开放大——与 NoteView 同一套 .img-lightbox
+  const img = (event.target as HTMLElement | null)?.closest<HTMLImageElement>('.md-img')
+  if (img != null && img.src !== '') {
+    event.preventDefault()
+    lightboxSrc.value = img.src
+    return
+  }
   const refEl = (event.target as HTMLElement | null)?.closest('.cite-ref')
   if (!(refEl instanceof HTMLElement)) return
   const raw = refEl.dataset.cite ?? ''
@@ -881,6 +888,13 @@ function onAnswerClick(m: ChatMessage, event: MouseEvent): void {
   if (!Number.isFinite(n)) return
   const citation = m.citations.find((c) => c.n === n)
   if (citation !== undefined) openCitation(citation)
+}
+
+/** 灯箱状态与关闭(NoteView 同款;样式在全局 styles.css 两页共用) */
+const lightboxSrc = ref<string | null>(null)
+
+function closeLightbox(): void {
+  lightboxSrc.value = null
 }
 </script>
 
@@ -1237,6 +1251,10 @@ function onAnswerClick(m: ChatMessage, event: MouseEvent): void {
         </p>
       </div>
 
+    </div>
+    <!-- 图片灯箱:点图放大,点击任意处关闭(与 NoteView 共用全局样式) -->
+    <div v-if="lightboxSrc !== null" class="img-lightbox" @click="closeLightbox">
+      <img :src="lightboxSrc" alt="放大查看" />
     </div>
   </section>
 </template>

@@ -980,24 +980,7 @@ async function exportNote(): Promise<void> {
   }
 }
 
-/* 图片灯箱:点图放大,点击任意处关闭 */
-.img-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: rgba(15, 15, 15, 0.82);
-  cursor: zoom-out;
-}
-
-.img-lightbox img {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 6px;
-}
+/* 图片灯箱样式已提全局 styles.css(QaView 答案图也要点开放大,2026-11-29) */
 
 .sec :deep(.note-img figcaption) {
   margin-top: 6px;
