@@ -623,6 +623,108 @@ class TestOrganizeFailurePaths:
         asyncio.run(case())
 
 
+class TestStageOrchestrationEquivalence:
+    """石头①(run_import_async 五 stage 拆分)的等价性锚点(2026-11-29 拍板)。
+
+    拆分=等价重构,行为必须一字不差。本组测试**只钉可观察契约、不 import 任何
+    私有 stage 函数**——所以拆分前后必须同样全绿:
+    - ``stages`` 顺序(拆丢一段/换序 = 立刻红);
+    - dry-run 与正常路对同一 source 的判定完全一致(handoff 点名要的防拆漏断言);
+    - ``ImportResult`` 非 id/耗时字段快照。
+    """
+
+    def test_dry_run_matches_real_path_judgements(
+        self, tmp_path, db_scope, fake_embed, fake_tokens
+    ):
+        """dry-run 只走到 G1;它给出的判定必须与真跑落库后的判定逐字段一致。
+
+        这是「拆分时把 dry-run 分支和正常路搞漂移」的探测器:G0/G1 的
+        状态映射(parse_status/g1_verdict/quality/action/message)任一处改动即红。
+        """
+        path = _write(tmp_path, "note.md", NOTE_MD)
+
+        async def case():
+            async with db_scope() as factory:
+                dry = await run_import_async(path, dry_run=True)
+                real = await run_import_async(path, **_kwargs(factory, fake_embed, fake_tokens))
+                assert dry.dry_run is True and real.dry_run is False
+                assert dry.source_id is None, "dry-run 绝不落库"
+                assert real.source_id is not None and real.note_id is not None
+                assert dry.parse_status == real.parse_status
+                assert dry.g1_verdict == real.g1_verdict
+                assert dry.quality == real.quality
+                assert dry.action == real.action
+                assert dry.message == real.message
+
+        asyncio.run(case())
+
+    def test_full_path_stage_sequence(self, tmp_path, db_scope, fake_embed, fake_tokens):
+        """正常落库路:七段固定顺序(sha256→dedupe→G0→G1→note→chunk→embed)。"""
+        path = _write(tmp_path, "note.md", NOTE_MD)
+
+        async def case():
+            async with db_scope() as factory:
+                result = await run_import_async(path, **_kwargs(factory, fake_embed, fake_tokens))
+                assert [name for name, _ in result.stages] == [
+                    "sha256",
+                    "dedupe",
+                    "G0",
+                    "G1",
+                    "note",
+                    "chunk",
+                    "embed",
+                ]
+                assert all(ms >= 0 for _, ms in result.stages)
+
+        asyncio.run(case())
+
+    def test_g1_reject_path_stops_after_g1(self, tmp_path, db_scope, fake_embed, fake_tokens):
+        """G1 reject 早退:必须在 G1 收尾,不得出现 note/chunk/embed 段。"""
+        path = _write(tmp_path, "hello.txt", "hello, world!")
+
+        async def case():
+            async with db_scope() as factory:
+                result = await run_import_async(path, **_kwargs(factory, fake_embed, fake_tokens))
+                assert result.g1_verdict == "reject"
+                assert [name for name, _ in result.stages] == ["sha256", "dedupe", "G0", "G1"]
+
+        asyncio.run(case())
+
+    def test_dedupe_path_stops_after_dedupe(self, tmp_path, db_scope, fake_embed, fake_tokens):
+        """sha 去重短路:第二遍只有 sha256+dedupe 两段,且不重跑任何后半段。"""
+        path = _write(tmp_path, "note.md", NOTE_MD)
+
+        async def case():
+            async with db_scope() as factory:
+                kwargs = _kwargs(factory, fake_embed, fake_tokens)
+                await run_import_async(path, **kwargs)
+                second = await run_import_async(path, **kwargs)
+                assert second.deduped is True
+                assert [name for name, _ in second.stages] == ["sha256", "dedupe"]
+
+        asyncio.run(case())
+
+    def test_result_fields_snapshot_no_llm(self, tmp_path, db_scope, fake_embed, fake_tokens):
+        """no_llm 全路径的 ImportResult 非 id/耗时字段快照(拆完必须逐字相同)。"""
+        path = _write(tmp_path, "note.md", NOTE_MD)
+
+        async def case():
+            async with db_scope() as factory:
+                r = await run_import_async(path, **_kwargs(factory, fake_embed, fake_tokens))
+                assert r.deduped is False
+                assert r.dry_run is False
+                assert r.parse_status == "ok"
+                assert r.g1_verdict == "accept"
+                assert r.g2_verdict is None, "no_llm 不跑 organizer → 无 G2 裁决"
+                assert r.quality == "reference", "本 fixture 当前 G1 产出的 quality(快照)"
+                assert r.action == "index"
+                assert r.headings_rewritten is False and r.headings_added == 0
+                assert r.chunks_total == r.chunks_parents + r.chunks_children > 0
+                assert r.embeddings > 0
+
+        asyncio.run(case())
+
+
 class TestCoverHook:
     """封面批(2026-11-29):笔记创建后钩子必被调到;去重短路路径不重触发。"""
 

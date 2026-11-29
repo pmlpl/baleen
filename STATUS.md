@@ -10,10 +10,11 @@
 
 ## 📌 当前状态速览（★ 新会话只读这一节就够，维护者：协调方）
 
-**最后更新**：2026-11-29（笔记封面批:全来源(导入/视频转笔记/QA 存笔记)笔记创建后自动生成国风水墨竖版封面(主人拍板画风,1024x1536;迁移 0023 cover_key+管线钩子挂 _finish 后三路收口+LLM 出「画什么」降级标题+三件套闸+失败绝不影响导入;存量 71 篇 scripts/backfill_covers.py 回填;书架真封面图层+题签叠图+真封面隐藏随机书脊色条,无 cover_key 零改动降级 CSS;推理网关 max_tokens 16000 防 reasoning 烧穿/垃圾输出(吐 `<br>`)判废降级);此前生图去水印:payload 恒带 watermark=False,识图双盲验旧图水印实锤/新图零水印;CI 首跑红修复:test_e2e 范数断言 1e-3 撞 bf16 舍入→5e-3+grep 门 760→762 双处同步;此前笔记页 LaTeX 公式渲染+笔记正文重复渲染修复;此前生图模型全链落地:设置三件套(0022)+```img 围栏兑现(三路降级)+src 白名单渲染+存笔记 media key 复用零二次费用,基线 760;此前同日:优化专家双审计三批落地——审计定论「不是屎山 7.5/10」;更早 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
+**最后更新**：2026-11-29（P0.5 石头①:run_import_async 五 stage 拆分——等价重构,先写 5 条等价性测试拆前跑绿再拆,主体只留编排+五个 `_stage_*` 工序函数,封面钩子仍挂 `_finish` 后;验收=HEAD 旧实现 SQL 轨迹逐条对拍 8 路径全一致,基线 780;此前笔记封面批:全来源(导入/视频转笔记/QA 存笔记)笔记创建后自动生成国风水墨竖版封面(主人拍板画风,1024x1536;迁移 0023 cover_key+管线钩子挂 _finish 后三路收口+LLM 出「画什么」降级标题+三件套闸+失败绝不影响导入;存量 71 篇 scripts/backfill_covers.py 回填;书架真封面图层+题签叠图+真封面隐藏随机书脊色条,无 cover_key 零改动降级 CSS;推理网关 max_tokens 16000 防 reasoning 烧穿/垃圾输出(吐 `<br>`)判废降级);此前生图去水印:payload 恒带 watermark=False,识图双盲验旧图水印实锤/新图零水印;CI 首跑红修复:test_e2e 范数断言 1e-3 撞 bf16 舍入→5e-3+grep 门 760→762 双处同步;此前笔记页 LaTeX 公式渲染+笔记正文重复渲染修复;此前生图模型全链落地:设置三件套(0022)+```img 围栏兑现(三路降级)+src 白名单渲染+存笔记 media key 复用零二次费用,基线 760;此前同日:优化专家双审计三批落地——审计定论「不是屎山 7.5/10」;更早 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
 
 | 日期 | 批次 | 一句话 | pytest |
 |---|---|---|---|
+| 2026-11-29 | P0.5 石头①：run_import_async 五 stage 拆分 | 审计残余第一条（`pipeline.py:242` 单函数 419 行 cc78 状态机全叠在一个 try）。**纪律=等价重构**：拆前先在旧实现跑绿 5 条等价性测试（dry-run 与真跑判定逐字段一致/七段 stage 顺序/G1 拒早退/去重短路两段/ImportResult 字段快照，全部只钉可观察契约、不 import 私有函数）；再拆成 `_stage_claim/_stage_parse/_stage_g1/_stage_organize/_stage_persist` + `_dry_run`，主体只留编排（打点/早退分发/异常收口），`_finish`/`_capture_info` 未动、封面钩子仍在 `_finish` 后（源码级测试全绿）。**验收=SQL 轨迹逐条对拍**（`tmp/probe_stone1_equiv.py` 用 `git show HEAD:` 载旧实现同场跑，比对 ImportResult+每条 SQL 含顺序）：8 条路径全一致（含 G1 拒/去重短路/video 整理失败抛错/普通文件降级），全量 780 绿 | 780 |
 | 2026-11-29 | 笔记封面批（全来源生图封面） | 主人发现生图与知识图不沾边后,锁定生图正确用武之地=书架封面(71 篇全无封面,CSS 假封面)。**批0 打样**:主人拍板画风 A 国风水墨,尺寸 1024x1536 网关实测可用(client 加 size 参数,顺带交付挂账 P2);坑=推理网关 max_tokens 120 被 reasoning 烧穿→截断/吐 `<br>` 碎片,16000+垃圾判定(无汉字/带标签)+截断重试一次。**后端**:迁移 0023 `notes.cover_key`+`service/img/cover.py`(LLM 单发出「画什么」画面描述,降级=标题本身;`generate_cover_for_note` 三件套闸→to_thread 生图→store_media→set_cover,失败只留日志)+管线钩子挂 `_finish` 后(三条笔记创建路全收口于唯一创建点,sha 去重短路不重触发;tests/conftest autouse 关生图防测试烧真钱)。**前端**:书架 `.book-cover` 叠封面图层(object-fit cover)+题签/foot 照常叠图(foot 垫墨色纱)+真封面隐藏 id 取模书脊色条(打样目检:随机色贴画面不搭);无 cover_key 零改动降级。**存量回填** `scripts/backfill_covers.py`(幂等可续跑,单篇失败不拦全库)。巡检加书架封面断言,识图智能体双盲验画风打样+书架目检 | 775 |
 | 2026-11-29 | CI 首跑红→绿（bf16 容差+门同步） | 25 提交推送后 CI 首跑（含 Qwen3 换装）一真失败+一门 stale：①`test_e2e.py::test_markdown_to_chunks_to_embeddings` 范数断言 `<1e-3` 撞 bf16 舍入——CI CPU 实测偏差 **1.7e-3**，本地 GPU 恰好 <1e-3 所以全量跑绿才漏过；换装批把 test_embed 两处放宽到 5e-3 时**漏了这处**（多处断言改一处漏一处的现行犯，全库 grep 复核后确认仅此一处）→同口径 5e-3。②ci.yml grep 门 `^760` vs 实际 762——b0dcdf1 +2 测时未同步「双处同步」规矩再犯（doc_lint 盲点）→762 双处同步 | 762 |
 | 2026-11-29 | 生图去水印（watermark=False） | 主人:「改成生图不带水印」。文档站 SPA 抓不到正文→官方 GitHub `OpenSenseNova/SenseNova-Skills` 实锤:T2I `build_payload` 恒带 `"watermark": False`(SKILL.md 注明**无水印免费公测将来可能收费**);`service/img/client.py` payload+测试断言钉住。**识图智能体双盲验**:旧图(未传参)右下角「日日新/sensenova」半透明水印实锤(~60% 不透明+投影)/新图(生产 generate_image,4.9MB/23.9s)四角放大+高通滤波**零水印**;后端已重启新代码(杀 spawn 孤儿子进程攥继承 socket 的新坑详见交付块) | 762 |
@@ -60,7 +61,7 @@
 | 2026-11-23 | 联网搜索两级链 | Tavily 任何失败自动降级 DeepSeek Search，降级留痕 | 680 |
 | 2026-11-23 | 负例集创建批 | 负例 8→25 条，preflight v2 三段式 | 668 |
 
-测试基线 **775 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
+测试基线 **780 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
 
 **backlog #1/#3/#6 全部落地(2026-11-19 深夜续)**：#3 渲染回归探针 35 断言(探针当天抓出 `looksLikeCode` 把 `**粗体**` 开头段落吞成代码的真缺陷,400 父块对拍只 4 处变化全是修复)+ g2_eval 视觉通道修复(9 条 G0 假缺口)+ #6 帧选择评测(16 条题集,首跑 5 FAIL 全对应主人裁决)+ #1 驳回样本筛选工具(发现一个三方标注分歧待裁决)
 
@@ -124,7 +125,7 @@
 ### 测试基线
 
 ```
-cd backend && uv run pytest -q     →  775 passed, 1 xfailed（2026-11-29 封面批实测;756[生图批]→760[存笔记图片链]→762[prompt 防回归 2]→775[封面批 13:cover 单测 12+管线钩子 1];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
+cd backend && uv run pytest -q     →  780 passed, 1 xfailed（2026-11-29 石头①实测;756[生图批]→760[存笔记图片链]→762[prompt 防回归 2]→775[封面批 13:cover 单测 12+管线钩子 1]→780[石头① run_import_async 五 stage 拆分:等价性测试 5 条];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
 ```
 
 基线轨迹：37 → 62 → 77 → 87 → 90 → 109 → 118 → 139（线 M）→ 176（线 Q 批1-8）
