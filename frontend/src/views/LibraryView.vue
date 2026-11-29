@@ -575,7 +575,9 @@ function onShelfDrop(event: DragEvent): void {
         <!-- 批量模式的选中角标:空心圈=未选,实心勾=已选 -->
         <span v-if="selecting" class="book-check" aria-hidden="true">✓</span>
         <RouterLink class="book-link" :to="`/notes/${note.id}`">
-          <span class="book-cover" :style="{ '--spine': spineColor(note.id) }">
+          <span class="book-cover" :class="{ 'book-cover--art': note.cover_key }" :style="{ '--spine': spineColor(note.id) }">
+            <!-- AI 封面(封面批):图只画画面,题签叠图上(模型写不了字,字永远 CSS 出) -->
+            <img v-if="note.cover_key" class="book-cover-img" :src="`/api/media/${note.cover_key}`" alt="" loading="lazy" decoding="async" />
             <span class="book-spine" />
             <span v-title-scroll class="book-title" :title="note.title"><span class="book-title-text">{{ note.title }}</span></span>
             <span class="book-foot">
@@ -924,6 +926,29 @@ function onShelfDrop(event: DragEvent): void {
   width: 6px;
   background: var(--spine);
   opacity: 0.9;
+}
+
+/* AI 封面图(封面批):铺满封面当画面层,书脊/题签/foot 是装帧边照常叠上面;
+   没有 cover_key 的笔记走上面的 CSS 纸面渐变,零改动降级 */
+.book-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* 画面上底部信息行直接压在图上看不清 → 垫一层自下而上的墨色纱 */
+.book-cover--art .book-foot {
+  padding: 10px 4px 4px;
+  border-radius: 0 0 9px 10px;
+  background: linear-gradient(180deg, transparent, rgba(38, 34, 28, 0.55));
+  color: rgba(255, 252, 244, 0.92);
+}
+
+.book-cover--art .book-tags {
+  color: rgba(255, 252, 244, 0.78);
 }
 
 /* 抽书:悬停时上浮 + 一丝逆时针轻旋,像从架上抽出一格 */

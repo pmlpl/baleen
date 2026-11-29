@@ -14,6 +14,8 @@ export interface NoteListItem {
   lang: string
   tags: string[]
   quality: string | null
+  /** AI 封面 media key(封面批);null=未生成,书架走 CSS 假封面 */
+  cover_key: string | null
   status: string
   source_id: number | null
   /** 父块数(section 数),不是子块 */
@@ -48,6 +50,8 @@ export interface NoteDetail {
   lang: string
   tags: string[]
   quality: string | null
+  /** AI 封面 media key(封面批);null=未生成 */
+  cover_key: string | null
   status: string
   source_id: number | null
   markdown: string
@@ -94,6 +98,7 @@ function toNoteListItem(raw: unknown): NoteListItem {
     lang: asText(item.lang),
     tags: asTextArray(item.tags),
     quality: asNullableText(item.quality),
+    cover_key: asNullableText(item.cover_key),
     status: asText(item.status, 'active'),
     source_id: typeof item.source_id === 'number' ? item.source_id : null,
     chunk_count: asNumber(item.chunk_count),
@@ -129,6 +134,7 @@ function toNoteDetail(raw: unknown): NoteDetail {
     lang: asText(data.lang),
     tags: asTextArray(data.tags),
     quality: asNullableText(data.quality),
+    cover_key: asNullableText(data.cover_key),
     status: asText(data.status, 'active'),
     source_id: typeof data.source_id === 'number' ? data.source_id : null,
     // 实测为 null → 归一化成空串,视图里再给「没有 markdown 正文」的提示
@@ -255,6 +261,7 @@ export async function restoreNote(noteId: number): Promise<NoteListItem> {
     lang: asText(data.lang),
     tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
     quality: data.quality === null || data.quality === undefined ? null : asText(data.quality),
+    cover_key: asNullableText(data.cover_key),
     status: asText(data.status, 'active'),
     source_id:
       data.source_id === null || data.source_id === undefined ? null : asNumber(data.source_id),
