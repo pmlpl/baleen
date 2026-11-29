@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Note
+from app.models import Note, Source
 
 from .base import Repo
 
@@ -37,6 +37,33 @@ class NotesRepo(Repo):
                 Note.status == "active",
             )
         )
+
+    async def count_by_status_for_source(self, source_id: int) -> dict[str, int]:
+        """某 source 在该 owner 下的笔记按 status 计数。
+
+        上传重导的三态判据消费:有 active → 真去重复用;有 archived → 纸篓重导该重跑;
+        一条都没有 → 沿用旧结论(拒绝/空产出)。
+        """
+        rows = await self.session.execute(
+            select(Note.status, func.count())
+            .where(Note.owner_id == self.owner_id, Note.source_id == source_id)
+            .group_by(Note.status)
+        )
+        return {status: int(n) for status, n in rows.all()}
+
+    async def get_source_files_for_notes(
+        self, note_ids: list[int]
+    ) -> dict[int, tuple[str | None, str | None]]:
+        """note_id → (source.ext, source.storage_path);命中图片笔记回传原图用(ADR 0006)。
+
+        无 source(纯文本笔记)或不属于该 owner 的键不在结果里,调用方按缺失跳过。
+        """
+        rows = await self.session.execute(
+            select(Note.id, Source.ext, Source.storage_path)
+            .join(Source, Note.source_id == Source.id)
+            .where(Note.id.in_(note_ids), Note.owner_id == self.owner_id)
+        )
+        return {nid: (ext, sp) for nid, ext, sp in rows.all()}
 
     async def set_tags(self, note_id: int, tags: list[str]) -> bool:
         """覆盖某篇笔记的 tags 并落库(主题打标专用,2026-11-26)。

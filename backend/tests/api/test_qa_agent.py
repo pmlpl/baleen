@@ -17,6 +17,7 @@ from app.api import library as library_module
 from app.api import qa as qa_module
 from app.main import app
 from app.service.llm import LLMClient
+from app.service.qa import chat as chat_module
 
 
 class FakeTransport:
@@ -404,7 +405,7 @@ def test_stream_agent_fallback_web_round(env, agent_setup, monkeypatch: pytest.M
     async def fake_tavily_key(_session, _owner_id):  # noqa: ANN001
         return "tvly-fb"
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
     searches: list[str] = []
 
     def fake_search(query: str, *, api_key: str, **_kw: Any):
@@ -413,7 +414,7 @@ def test_stream_agent_fallback_web_round(env, agent_setup, monkeypatch: pytest.M
             {"title": "闭包本质详解", "url": "https://closure.example", "content": "闭包的本质…"}
         ]
 
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
 
     # agent loop:AGENT_MAX_STEPS 轮全部要工具 → 步数耗尽 → run_agent_iter 无 result → 回落
     agent_setup.stream_groups.extend(

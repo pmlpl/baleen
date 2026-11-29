@@ -27,6 +27,7 @@ from app.api import library as library_module
 from app.api import qa as qa_module
 from app.main import app
 from app.service.llm import LLMClient
+from app.service.qa import chat as chat_module
 
 QUESTION = "闭包是什么"
 KB_ANSWER = "闭包是函数+捕获的外层变量。[1]"
@@ -146,7 +147,7 @@ def equiv_setup(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simple
 
     app.dependency_overrides[library_module.get_retrieve] = lambda: fake_retrieve
     app.dependency_overrides[qa_module.get_llm_client] = fake_llm
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
     try:
         yield state
     finally:
@@ -227,7 +228,7 @@ class TestDecisionTreeEquivalence:
         async def fake_tavily_key(_session, _owner_id):  # noqa: ANN001
             return "tvly-equiv"
 
-        monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
+        monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
 
         equiv_setup.responses.append((200, _chat(WEB_ANSWER)))
         q0 = len(equiv_setup.queries)
@@ -259,7 +260,7 @@ class TestDecisionTreeEquivalence:
         async def fake_tavily_key(_session, _owner_id):  # noqa: ANN001
             return "tvly-equiv"
 
-        monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
+        monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
 
         equiv_setup.responses.append((200, _chat(no_kb)))
         equiv_setup.responses.append((200, _chat(WEB_ANSWER)))
@@ -299,7 +300,7 @@ class TestDecisionTreeEquivalence:
         async def fake_tavily_none(_session, _owner_id):  # noqa: ANN001
             return None
 
-        monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_none)
+        monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_none)
 
         equiv_setup.responses.append((200, _chat(no_kb)))
         q0 = len(equiv_setup.queries)

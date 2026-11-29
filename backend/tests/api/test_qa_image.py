@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from app.api import qa as qa_module
+from app.service.qa import chat as chat_module
 from tests.api.test_qa import _chat, _hit, _parse_sse, _sse_lines
 from tests.api.test_qa import qa_setup as qa_setup_fixture  # noqa: F401 —— 夹具注册靠这条导入
 
@@ -238,8 +238,8 @@ def test_chat_user_image_skips_web_search_even_with_tavily(env, qa_setup, monkey
         search_calls.append(query)
         return [{"title": "OCR 工具", "url": "https://x", "content": "图片转文字…"}]
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
 
     qa_setup.hits = []  # 库内无命中
     qa_setup.responses.append((200, _chat("这张图是 Workflow 工作流学习笔记,讲了六个版块…")))

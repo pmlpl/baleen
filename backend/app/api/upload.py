@@ -35,11 +35,9 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentOwnerDep, body_size_guard, get_session
-from app.models import Note
 from app.repo import Repos
 from app.service.parse.router import IMAGE_EXTS, PARSERS, UNSUPPORTED_MESSAGES
 from app.worker import STAGING_ROOT, enqueue_import, enqueue_video_extract
@@ -133,17 +131,7 @@ async def _reset_stale_done_job(repos: Repos, job, *, source_created: bool, sour
         #      · 无 active 但有 archived → 笔记在纸篓,重导应当重跑
         #      · 一条笔记都没有        → G0/G1 曾拒收 / job 被标记完成但没产出,
         #                                复用旧结论才是对的(否则每次重导都白烧 LLM)
-        counts = (
-            await repos.session.execute(
-                select(Note.status, func.count())
-                .where(
-                    Note.owner_id == repos.owner_id,
-                    Note.source_id == source_id,
-                )
-                .group_by(Note.status)
-            )
-        ).all()
-        by_status = {status: int(n) for status, n in counts}
+        by_status = await repos.notes.count_by_status_for_source(source_id)
         if by_status.get("active", 0) > 0:
             return False  # 有可复用笔记,正常去重
         if by_status.get("archived", 0) == 0:

@@ -25,6 +25,7 @@ from app.api import qa as qa_module
 from app.main import app
 from app.repo.qa import KEEP_SESSIONS
 from app.service.llm import LLMClient
+from app.service.qa import chat as chat_module
 
 
 class FakeTransport:
@@ -589,8 +590,8 @@ def test_chat_web_fallback_when_kb_misses(
             }
         ]
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
     qa_setup.responses.append(
         (200, _chat("根据网络搜索:Promise 有三种状态……(来源见 [W1])", total=30))
     )
@@ -791,8 +792,8 @@ def test_save_note_appends_citation_appendix_with_real_url(
             {"title": "来源乙", "url": "https://b.example/two", "content": "乙内容"},
         ]
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
     qa_setup.hits = []
 
     # 第一问 → 联网,引用 [W1][W2]
@@ -894,7 +895,7 @@ def test_chat_no_kb_marker_triggers_web_search(
     async def fake_tavily_key(*_a, **_kw):  # noqa: ANN001
         return "tvly-fake"
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_key)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_key)
 
     search_calls: list[str] = []
 
@@ -904,7 +905,7 @@ def test_chat_no_kb_marker_triggers_web_search(
             {"title": "闭包本质详解", "url": "https://closure.example", "content": "闭包的本质是…"}
         ]
 
-    monkeypatch.setattr(qa_module, "search_web", fake_search)
+    monkeypatch.setattr(chat_module, "search_web", fake_search)
 
     # 场景:检索命中闭包笔记(字面相关),但 LLM 判定答不了概念追问
     # → [NO_KB] → 联网二次回答
@@ -927,7 +928,7 @@ def test_chat_no_kb_marker_without_tavily_answers_from_own_knowledge(
     async def fake_tavily_none(*_a, **_kw):  # noqa: ANN001
         return None
 
-    monkeypatch.setattr(qa_module, "resolve_tavily_key", fake_tavily_none)
+    monkeypatch.setattr(chat_module, "resolve_tavily_key", fake_tavily_none)
 
     qa_setup.responses.append(
         (200, _chat("[NO_KB]\n关系型数据库是建立在关系模型上的数据库,数据按表组织。"))
