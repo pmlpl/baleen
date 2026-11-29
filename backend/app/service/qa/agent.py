@@ -229,6 +229,8 @@ async def run_agent_iter(
     time_budget_s: float = AGENT_TIME_BUDGET_S,
     web_search: Callable[..., list[dict[str, str]]] | None = None,
     max_output_tokens: int = DEFAULT_MAX_TOKENS,
+    # 生图能力是否可用:透传给 build_qa_messages,决定 prompt 里有没有 ```img 分流条目
+    img_enabled: bool = False,
     streaming: bool = False,
 ) -> AsyncIterator[dict]:
     """agent loop:首轮消息(与现状字节一致)→ 脑选工具/直接答 → 出口校验。
@@ -266,6 +268,7 @@ async def run_agent_iter(
         ref_notes=ref_notes,
         attachments=attachments,
         digest_summaries=digest_summaries,
+        img_enabled=img_enabled,
     )
     messages.insert(1, {"role": "system", "content": AGENT_ADDENDUM})
     if images:
@@ -614,6 +617,8 @@ async def run_agent(
     time_budget_s: float = AGENT_TIME_BUDGET_S,
     web_search: Callable[..., list[dict[str, str]]] | None = None,
     max_output_tokens: int = DEFAULT_MAX_TOKENS,
+    # 生图能力是否可用:透传给 build_qa_messages,决定 prompt 里有没有 ```img 分流条目
+    img_enabled: bool = False,
 ) -> QaResult | None:
     """非流式消费:吃掉 run_agent_iter 的全部事件,只返回最终 QaResult(None=回落)。
 
@@ -642,6 +647,7 @@ async def run_agent(
         time_budget_s=time_budget_s,
         web_search=web_search,
         max_output_tokens=max_output_tokens,
+        img_enabled=img_enabled,
         streaming=False,
     ):
         if ev["type"] == "result":
