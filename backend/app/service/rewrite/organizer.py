@@ -456,70 +456,164 @@ def _strip_mermaid_blocks(doc: dict | None) -> dict | None:
     return doc
 
 
-def organize_note(
+@dataclass
+class _PromptPlan:
+    """一次整理请求的提示词产物(2026-11-29 石头②:双模式拆分的交接件)。
+
+    视频路/文本路各自组装它,公共骨架 ``_run_rewrite`` 只消费、不再关心模式差异。
+    """
+
+    messages: list[dict]
+    stats: dict
+    basis: DiagramBasis
+
+
+def _diagram_suffix(parse_result: ParseResult, *, allow_diagram: bool) -> tuple[str, DiagramBasis]:
+    """结构图依据闸 → (拼进 system 的后缀, 依据)。
+
+    主人 2026-11-19 拍板:**全局默认开,但必须有依据才画**。依据由代码算(不是 LLM
+    自己觉得该画);没命中就完全不提画图,不给自由发挥空间。两套模式共用同一闸。
+    """
+    basis = DiagramBasis(kind="")
+    if not allow_diagram:
+        return "", basis
+    basis = detect_diagram_basis((parse_result.blocks or {}).get("content") or [])
+    return (build_diagram_prompt(basis) if basis.kind else ""), basis
+
+
+def _text_plan(
     parse_result: ParseResult,
     *,
     filename: str,
-    ext: str = "",
-    size_bytes: int | None = None,
-    client: LLMClient | None = None,
-    max_tokens: int | None = None,
-    prompt_budget: int | None = None,
-    output_budget: int | None = None,
-    video_images: list[dict] | None = None,
-    allow_diagram: bool = False,
-) -> OrganizeResult:
-    """AI 笔记整理：读契约 → LLM 重写 markdown → 返回 blocks。
-
-    ``client`` 为 None 时用 ``LLMClient.from_settings()``。
-    ``prompt_budget``:输入预算(None=不截断整篇喂;int=按值截断)。worker 从 app_settings 注入。
-    ``output_budget``:输出预算(worker 从 app_settings 注入;
-    None=用 ORGANIZER_DEFAULT_OUTPUT_TOKENS)。
-    ``max_tokens``:测试直接传的输出上限,优先级高于 output_budget。
-    ``video_images``:视频关键帧清单([{index, media_key, alt, text_layer, timestamp}]);给了就走
-      视频多模态模式(帧图 base64 附进 user 消息 + 视频专用 prompt 约束保留图片标记)。
-    ``allow_diagram``:是否允许生成结构图(主人 2026-11-19 拍板:**全局默认开,但必须有依据**)。
-      开启时也**不是想说就画**:先由 ``detect_diagram_basis`` 用代码算出结构依据,命中才把
-      节点清单注入 prompt;产出后 ``validate_diagram`` 校验节点有原文出处,编造的图直接丢弃。
-    ⚠️ 同步函数：async 调用方必须用 ``asyncio.to_thread`` 包装。
-    """
-    cli = client or LLMClient.from_settings()
-    # 输出预算:max_tokens(测试直传) > output_budget(worker 注入的 app_settings 值)
-    #   > ORGANIZER_DEFAULT_OUTPUT_TOKENS(兜底)。
-    effective_output = max_tokens or output_budget or ORGANIZER_DEFAULT_OUTPUT_TOKENS
-
+    ext: str,
+    size_bytes: int | None,
+    budget: int | None,
+    allow_diagram: bool,
+) -> _PromptPlan:
+    """文本路:契约本体 prompt + 纯文本 user 消息(无多模态、无视频规则)。"""
     user_msg, stats = _build_user_message(
         parse_result,
         filename=filename,
         ext=ext,
         size_bytes=size_bytes,
-        budget=prompt_budget,
+        budget=budget,
+        video_images=None,
+    )
+    suffix, basis = _diagram_suffix(parse_result, allow_diagram=allow_diagram)
+    return _PromptPlan(
+        messages=[
+            {"role": "system", "content": _SYSTEM + suffix},
+            {"role": "user", "content": user_msg},
+        ],
+        stats=stats,
+        basis=basis,
+    )
+
+
+def _video_plan(
+    parse_result: ParseResult,
+    *,
+    filename: str,
+    ext: str,
+    size_bytes: int | None,
+    budget: int | None,
+    allow_diagram: bool,
+    video_images: list[dict],
+) -> _PromptPlan:
+    """视频路:契约本体 + 视频专属规则 + 标记对照表 + 关键帧多模态图。"""
+    # 对照表由 _build_user_message 的视频分支生成(标记 → 画面内容),图另以 parts 附上
+    user_msg, stats = _build_user_message(
+        parse_result,
+        filename=filename,
+        ext=ext,
+        size_bytes=size_bytes,
+        budget=budget,
         video_images=video_images,
     )
-    system_prompt = _SYSTEM + (_video_rules_text() if video_images else "")
-
-    # 结构图依据闸(主人 2026-11-19 拍板:全局默认开,但必须有依据才画)
-    # 依据由代码算(不是 LLM 自己觉得该画);没命中就完全不提画图,不给自由发挥空间
-    basis = DiagramBasis(kind="")
-    if allow_diagram:
-        basis = detect_diagram_basis((parse_result.blocks or {}).get("content") or [])
-        if basis.kind:
-            system_prompt += build_diagram_prompt(basis)
-
+    suffix, basis = _diagram_suffix(parse_result, allow_diagram=allow_diagram)
     # 视频多模态：正文文本 + 关键帧图（严格按 index 顺序附上，模型按对照表理解）
+    image_parts = _load_video_image_parts(video_images)
+    user_content: str | list[dict] = (
+        [{"type": "text", "text": user_msg}, *image_parts] if image_parts else user_msg
+    )
+    return _PromptPlan(
+        messages=[
+            {"role": "system", "content": _SYSTEM + _video_rules_text() + suffix},
+            {"role": "user", "content": user_content},
+        ],
+        stats=stats,
+        basis=basis,
+    )
+
+
+def _blocks_from_markdown(markdown: str, video_images: list[dict] | None) -> dict:
+    """LLM 输出的 markdown → doc blocks(+编号;视频路还原图片标记并去重帧)。"""
+    resolver = _image_restorer_for_video(video_images) if video_images else None
+    block_list, _chars = parse_md_text(markdown, image_resolver=resolver)
+    doc = {"type": "doc", "content": block_list}
+    doc = renumber_headings_in_blocks(doc)
     if video_images:
-        image_parts = _load_video_image_parts(video_images)
-        user_content: str | list[dict] = (
-            [{"type": "text", "text": user_msg}, *image_parts] if image_parts else user_msg
-        )
-    else:
-        user_content = user_msg
+        doc = _dedupe_video_doc(doc)
+    return doc
 
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_content},
-    ]
 
+def _apply_diagram_gate(
+    doc: dict,
+    markdown: str,
+    *,
+    basis: DiagramBasis,
+    allow_diagram: bool,
+    reasons: list[str],
+) -> tuple[dict, dict]:
+    """结构图产出后校验(主人:怕 AI 乱生图/生无意义的图)。
+
+    编造的图(节点没有原文出处)直接从 doc 里摘掉——不留"半可信"的图,宁可没有。
+    返回 ``(doc, diagram_meta)``。
+    """
+    diagram_meta: dict = {}
+    if not (allow_diagram and basis.kind):
+        return doc, diagram_meta
+    markdown_diagrams = extract_mermaid_blocks(markdown)
+    diagram_meta = {
+        "basis_kind": basis.kind,
+        "basis_evidence": basis.evidence,
+        "diagrams_found": len(markdown_diagrams),
+        "diagrams_kept": 0,
+        "diagrams_dropped": 0,
+    }
+    if markdown_diagrams:
+        all_passed = True
+        details = []
+        for code in markdown_diagrams:
+            ok, why = validate_diagram(code, basis)
+            details.append({"ok": ok, "why": why})
+            if not ok:
+                all_passed = False
+        if all_passed:
+            diagram_meta["diagrams_kept"] = len(markdown_diagrams)
+        else:
+            # 有一张不通过 → 全摘(同篇多张里混假图比没有更糟)
+            bad = [d["why"] for d in details if not d["ok"]]
+            diagram_meta["diagrams_dropped"] = len(markdown_diagrams)
+            diagram_meta["dropped_reason"] = bad[:2]
+            doc = _strip_mermaid_blocks(doc)
+            reasons.append("结构图已丢弃：" + (bad[0] if bad else "未通过依据校验"))
+    elif basis.kind:
+        diagram_meta["note"] = "有结构依据但模型未生成图"
+    return doc, diagram_meta
+
+
+def _run_rewrite(
+    *,
+    cli: LLMClient,
+    plan: _PromptPlan,
+    parse_result: ParseResult,
+    effective_output: int,
+    allow_diagram: bool,
+    video_images: list[dict] | None,
+) -> OrganizeResult:
+    """公共骨架:调 LLM(含纠错重试/降级)→ 解析 JSON → markdown 转 blocks → 结构图闸。"""
+    messages = plan.messages
     started = time.perf_counter()
     cost = 0
     data: dict | None = None
@@ -599,12 +693,7 @@ def organize_note(
         )
 
     try:
-        resolver = _image_restorer_for_video(video_images) if video_images else None
-        block_list, _chars = parse_md_text(markdown, image_resolver=resolver)
-        doc = {"type": "doc", "content": block_list}
-        doc = renumber_headings_in_blocks(doc)
-        if video_images:
-            doc = _dedupe_video_doc(doc)
+        doc = _blocks_from_markdown(markdown, video_images)
     except Exception as exc:  # markdown 解析失败 → 降级
         return _degraded(
             f"markdown 解析失败：{type(exc).__name__}",
@@ -614,37 +703,13 @@ def organize_note(
             model=cli.model,
         )
 
-    # 结构图产出后校验(主人:怕 AI 乱生图/生无意义的图)
-    # 编造的图(节点没有原文出处)直接从 doc 里摘掉——不留"半可信"的图,宁可没有
-    diagram_meta: dict = {}
-    if allow_diagram and basis.kind:
-        markdown_diagrams = extract_mermaid_blocks(markdown)
-        diagram_meta = {
-            "basis_kind": basis.kind,
-            "basis_evidence": basis.evidence,
-            "diagrams_found": len(markdown_diagrams),
-            "diagrams_kept": 0,
-            "diagrams_dropped": 0,
-        }
-        if markdown_diagrams:
-            all_passed = True
-            details = []
-            for code in markdown_diagrams:
-                ok, why = validate_diagram(code, basis)
-                details.append({"ok": ok, "why": why})
-                if not ok:
-                    all_passed = False
-            if all_passed:
-                diagram_meta["diagrams_kept"] = len(markdown_diagrams)
-            else:
-                # 有一张不通过 → 全摘(同篇多张里混假图比没有更糟)
-                bad = [d["why"] for d in details if not d["ok"]]
-                diagram_meta["diagrams_dropped"] = len(markdown_diagrams)
-                diagram_meta["dropped_reason"] = bad[:2]
-                doc = _strip_mermaid_blocks(doc)
-                reasons.append("结构图已丢弃：" + (bad[0] if bad else "未通过依据校验"))
-        elif basis.kind:
-            diagram_meta["note"] = "有结构依据但模型未生成图"
+    doc, diagram_meta = _apply_diagram_gate(
+        doc,
+        markdown,
+        basis=plan.basis,
+        allow_diagram=allow_diagram,
+        reasons=reasons,
+    )
 
     return OrganizeResult(
         organizable=True,
@@ -657,11 +722,68 @@ def organize_note(
         model=cli.model,
         meta={
             "degraded": False,
-            "truncated": stats.get("truncated", False),
-            "original_chars": stats.get("original_chars", 0),
-            "kept_chars": stats.get("kept_chars", 0),
+            "truncated": plan.stats.get("truncated", False),
+            "original_chars": plan.stats.get("original_chars", 0),
+            "kept_chars": plan.stats.get("kept_chars", 0),
             **({"diagram": diagram_meta} if diagram_meta else {}),
         },
+    )
+
+
+def organize_note(
+    parse_result: ParseResult,
+    *,
+    filename: str,
+    ext: str = "",
+    size_bytes: int | None = None,
+    client: LLMClient | None = None,
+    max_tokens: int | None = None,
+    prompt_budget: int | None = None,
+    output_budget: int | None = None,
+    video_images: list[dict] | None = None,
+    allow_diagram: bool = False,
+) -> OrganizeResult:
+    """AI 笔记整理入口：读契约 → LLM 重写 markdown → 返回 blocks。
+
+    双模式(2026-11-29 石头②):
+    - 文本路 ``_text_plan``:契约本体 prompt + 纯文本消息
+    - 视频路 ``_video_plan``:契约 + 视频专属规则 + 标记对照表 + 关键帧多模态
+    公共骨架 ``_run_rewrite`` 只负责调 LLM/解析/预算自适应,两路共用。
+
+    ``client`` 为 None 时用 ``LLMClient.from_settings()``。
+    ``prompt_budget``:输入预算(None=不截断整篇喂;int=按值截断)。worker 从 app_settings 注入。
+    ``output_budget``:输出预算(worker 从 app_settings 注入;
+    None=用 ORGANIZER_DEFAULT_OUTPUT_TOKENS)。
+    ``max_tokens``:测试直接传的输出上限,优先级高于 output_budget。
+    ``video_images``:视频关键帧清单([{index, media_key, alt, text_layer, timestamp}]);给了就走
+      视频多模态模式(帧图 base64 附进 user 消息 + 视频专用 prompt 约束保留图片标记)。
+    ``allow_diagram``:是否允许生成结构图(主人 2026-11-19 拍板:**全局默认开,但必须有依据**)。
+    ⚠️ 同步函数：async 调用方必须用 ``asyncio.to_thread`` 包装。
+    """
+    cli = client or LLMClient.from_settings()
+    # 输出预算:max_tokens(测试直传) > output_budget(worker 注入的 app_settings 值)
+    #   > ORGANIZER_DEFAULT_OUTPUT_TOKENS(兜底)。
+    effective_output = max_tokens or output_budget or ORGANIZER_DEFAULT_OUTPUT_TOKENS
+
+    common = {
+        "filename": filename,
+        "ext": ext,
+        "size_bytes": size_bytes,
+        "budget": prompt_budget,
+        "allow_diagram": allow_diagram,
+    }
+    plan = (
+        _video_plan(parse_result, video_images=video_images, **common)
+        if video_images
+        else _text_plan(parse_result, **common)
+    )
+    return _run_rewrite(
+        cli=cli,
+        plan=plan,
+        parse_result=parse_result,
+        effective_output=effective_output,
+        allow_diagram=allow_diagram,
+        video_images=video_images,
     )
 
 

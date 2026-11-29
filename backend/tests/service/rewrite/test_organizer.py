@@ -627,3 +627,148 @@ def test_diagram_disabled_by_default() -> None:
     system_msg = client.received_messages[0][0]["content"]
     assert "结构图任务" not in system_msg
     assert not (result.meta.get("diagram") or {})
+
+
+# ---- 石头②(2026-11-29):双模式拆分的等价性锚点 ----
+# 拆分=等价重构:视频路/文本路各一个入口 + 公共骨架。以下断言只钉**可观察契约**
+# (喂给 LLM 的 messages 形态、跨模式一致的字段、重试轮次形状),不 import 任何新私有
+# 函数——所以拆分前后都应同样全绿。
+
+
+class TestModeSeparation:
+    """两套 prompt 与分支不得互相渗漏,公共骨架产出字段跨模式一致。"""
+
+    def test_text_mode_has_no_video_rules(self) -> None:
+        """文本路 system = 契约本体,绝不含视频专属规则段(否则白烧 token 且误导模型)。"""
+        from app.service.rewrite.organizer import _SYSTEM
+
+        client = FakeClient([_SUCCESS_JSON])
+        organize_note(_make_parse_result(), filename="t.md", ext=".md", client=client)
+
+        system_msg = client.received_messages[0][0]["content"]
+        assert system_msg == _SYSTEM, "文本路 system 必须与契约本体逐字相同"
+        assert "视频笔记专属规则" not in system_msg
+        assert "baleen-image:N" not in system_msg
+        # user 消息是纯字符串(无多模态 parts)
+        assert isinstance(client.received_messages[0][1]["content"], str)
+
+    def test_video_mode_appends_rules_exactly_once(self) -> None:
+        """视频路 system = 契约本体 + 视频规则(恰好一份)。"""
+        from app.service.rewrite.organizer import _SYSTEM, _video_rules_text
+
+        client = FakeClient([_SUCCESS_JSON])
+        organize_note(
+            _make_parse_result(),
+            filename="v.md",
+            ext=".md",
+            client=client,
+            video_images=[
+                {
+                    "index": 0,
+                    "media_key": "a" * 64,
+                    "alt": "画面0",
+                    "text_layer": "",
+                    "timestamp": 1,
+                }
+            ],
+        )
+        system_msg = client.received_messages[0][0]["content"]
+        assert system_msg.count("视频笔记专属规则") == 1
+        assert system_msg.startswith(_SYSTEM)
+        assert system_msg == _SYSTEM + _video_rules_text()
+
+    def test_retry_message_shape_identical_across_modes(self) -> None:
+        """首轮 JSON 坏 → 追加 assistant+纠错 user,第二轮的 messages 条数跨模式一致。"""
+        shapes = {}
+        for mode, extra in (
+            ("text", {}),
+            (
+                "video",
+                {
+                    "video_images": [
+                        {
+                            "index": 0,
+                            "media_key": "b" * 64,
+                            "alt": "画面0",
+                            "text_layer": "",
+                            "timestamp": 1,
+                        }
+                    ]
+                },
+            ),
+        ):
+            client = FakeClient(["不是 JSON", _SUCCESS_JSON])
+            organize_note(_make_parse_result(), filename="r.md", ext=".md", client=client, **extra)
+            assert client.call_count == 2
+            first, second = client.received_messages
+            assert len(first) == 2
+            assert len(second) == 4, "纠错重试必须追加 assistant+user 两条"
+            assert second[2]["role"] == "assistant"
+            assert second[3]["role"] == "user"
+            assert "你上一次的输出无法使用" in second[3]["content"]
+            # 原始第一条 user 消息原样保留(视频的图 parts 不得在重试中丢)
+            assert second[1] == first[1]
+            shapes[mode] = (len(first), len(second))
+
+        assert shapes["text"] == shapes["video"], "重试形状跨模式必须一致"
+
+    def test_common_result_fields_consistent_across_modes(self) -> None:
+        """同一份 LLM 输出 → 两模式产出的 quality/note_type/reasons/cost/meta 口径一致。"""
+        outs = []
+        for extra in (
+            {},
+            {
+                "video_images": [
+                    {
+                        "index": 0,
+                        "media_key": "c" * 64,
+                        "alt": "画面0",
+                        "text_layer": "",
+                        "timestamp": 1,
+                    }
+                ]
+            },
+        ):
+            client = FakeClient([_SUCCESS_JSON])
+            outs.append(
+                organize_note(
+                    _make_parse_result(), filename="x.md", ext=".md", client=client, **extra
+                )
+            )
+        text_r, video_r = outs
+        assert text_r.organizable == video_r.organizable is True
+        assert text_r.quality == video_r.quality
+        assert text_r.note_type == video_r.note_type
+        assert text_r.reasons == video_r.reasons
+        assert text_r.cost_tokens == video_r.cost_tokens
+        assert text_r.meta["degraded"] is False and video_r.meta["degraded"] is False
+        assert text_r.meta["truncated"] == video_r.meta["truncated"]
+
+    def test_not_organizable_short_circuits_in_both_modes(self) -> None:
+        """organizable=false 早退路径两模式一致(junk/无 blocks/原因兜底)。"""
+        results = []
+        for extra in (
+            {},
+            {
+                "video_images": [
+                    {
+                        "index": 0,
+                        "media_key": "d" * 64,
+                        "alt": "画面0",
+                        "text_layer": "",
+                        "timestamp": 1,
+                    }
+                ]
+            },
+        ):
+            client = FakeClient([_NOT_ORGANIZABLE_JSON])
+            results.append(
+                organize_note(
+                    _make_parse_result(), filename="n.md", ext=".md", client=client, **extra
+                )
+            )
+        for r in results:
+            assert r.organizable is False
+            assert r.blocks is None
+            assert r.quality == "junk"
+            assert r.reasons
