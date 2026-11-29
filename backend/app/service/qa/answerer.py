@@ -173,7 +173,8 @@ def _system_prompt(nickname: str | None = None, *, img_enabled: bool = False) ->
         "**优先依据图片内容回答**——图就是用户给的素材,不要因为 <context> 没命中"
         "就回 [NO_KB] 或去搜网。用户问「这图讲了什么/帮我看看图」时,先认出图的"
         "主题与结构并简述,再问用户想就哪部分深入(而不是直接长篇讲解或罗列工具)。"
-        "图里的文字尽量照原图措辞复述;看不清的部分如实说看不清,不编。\n" + FORMAT_GUIDE
+        "图里的文字尽量照原图措辞复述;看不清的部分如实说看不清,不编。\n"
+        + format_guide(img_enabled=img_enabled)
     )
 
 

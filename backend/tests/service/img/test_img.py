@@ -188,6 +188,44 @@ def test_store_media_reject_degrades(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "图片生成失败" in evs[-1]["text"]
 
 
+def test_system_prompt_really_includes_img_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归:``_system_prompt(img_enabled=True)`` 必须真的变长并含 img 条目。
+
+    2026-11-29 踩过的坑:批量字符串替换静默失败(format_guide 定义了但 system prompt
+    末尾仍是 + FORMAT_GUIDE),配了生图模型模型依然只会画 svg。这条测试直接比对
+    两版 prompt,任何「忘了接线」都会被抓住。
+    """
+    from app.service.qa.answerer import _system_prompt
+
+    off = _system_prompt("小明")
+    on = _system_prompt("小明", img_enabled=True)
+    assert "```img" not in off, "未启用时不应出现生图指引(旧行为逐字不变)"
+    assert "```img" in on, "启用后必须出现生图指引"
+    assert len(on) > len(off), "启用版必须比未启用版长(证明真的拼进去了)"
+    assert "真实感" in on and "结构示意" in on, "分流规则必须在"
+
+
+def test_agent_path_passes_img_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归:agent 路径(默认开的模式)必须把 img_enabled 透传给 build_qa_messages。
+
+    2026-11-29 真机事故:决策树路径接了 img_enabled,agent 路径漏了 →
+    主人问「画张图」AI 只输出 svg(它压根不知道有生图能力)。
+    """
+    import inspect
+
+    from app.service.qa.agent import run_agent, run_agent_iter
+
+    for fn in (run_agent, run_agent_iter):
+        params = inspect.signature(fn).parameters
+        assert "img_enabled" in params, f"{fn.__name__} 缺 img_enabled 参数"
+
+    # 且 agent 内部调 build_qa_messages 时必须传这个参数(源码级检查,防再次漏接)
+    import app.service.qa.agent as agent_mod
+
+    src = inspect.getsource(agent_mod)
+    assert src.count("img_enabled=img_enabled") >= 2, "run_agent_iter 内 build_qa_messages 必须透传"
+
+
 def test_format_guide_img_rule_gated(monkeypatch: pytest.MonkeyPatch) -> None:
     """生图分流条目**按配置门控**(2026-11-29 二次修):没配生图模型时 prompt 里
     完全不出现 img 条目(模型不知道有这个能力,旧行为);配了才出现,且写清分流规则。"""
