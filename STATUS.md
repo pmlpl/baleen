@@ -10,10 +10,12 @@
 
 ## 📌 当前状态速览（★ 新会话只读这一节就够，维护者：协调方）
 
-**最后更新**：2026-11-29（笔记页 LaTeX 公式渲染(section.ts 三处接 KaTeX,note 12539 真机 14 公式零残留)+笔记正文重复渲染修复(正文误用目录数组,note 12997 真机验证 1x);此前生图模型全链落地:设置三件套(0022)+```img 围栏兑现(未配置/失败/超限三路降级)+前端图片 src 白名单渲染+存笔记 media key 复用零二次费用,基线 760;此前同日:优化专家双审计三批落地—快赢批 deps 收编+jsonout 提公共+漂移副本参数化+to_thread、结构批 qa.py 编排段 553 行迁 service 层+内联 SQL 下沉 NotesRepo、治理批 裸except 豁免注释+runs 两类产物口径+一次性脚本删除——审计定论「不是屎山 7.5/10」;更早 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
+**最后更新**：2026-11-29（生图去水印:payload 恒带 watermark=False(官方 SDK 同款参数),识图双盲验旧图水印实锤/新图零水印;CI 首跑红修复:test_e2e 范数断言 1e-3 撞 bf16 舍入(CI CPU 实测 1.7e-3,本地 GPU 恰好不超才漏)→5e-3 对齐换装批口径+grep 门 760→762 双处同步(b0dcdf1 +2 测漏同步);此前笔记页 LaTeX 公式渲染(section.ts 三处接 KaTeX,note 12539 真机 14 公式零残留)+笔记正文重复渲染修复(正文误用目录数组,note 12997 真机验证 1x);此前生图模型全链落地:设置三件套(0022)+```img 围栏兑现(未配置/失败/超限三路降级)+前端图片 src 白名单渲染+存笔记 media key 复用零二次费用,基线 760;此前同日:优化专家双审计三批落地—快赢批 deps 收编+jsonout 提公共+漂移副本参数化+to_thread、结构批 qa.py 编排段 553 行迁 service 层+内联 SQL 下沉 NotesRepo、治理批 裸except 豁免注释+runs 两类产物口径+一次性脚本删除——审计定论「不是屎山 7.5/10」;更早 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
 
 | 日期 | 批次 | 一句话 | pytest |
 |---|---|---|---|
+| 2026-11-29 | CI 首跑红→绿（bf16 容差+门同步） | 25 提交推送后 CI 首跑（含 Qwen3 换装）一真失败+一门 stale：①`test_e2e.py::test_markdown_to_chunks_to_embeddings` 范数断言 `<1e-3` 撞 bf16 舍入——CI CPU 实测偏差 **1.7e-3**，本地 GPU 恰好 <1e-3 所以全量跑绿才漏过；换装批把 test_embed 两处放宽到 5e-3 时**漏了这处**（多处断言改一处漏一处的现行犯，全库 grep 复核后确认仅此一处）→同口径 5e-3。②ci.yml grep 门 `^760` vs 实际 762——b0dcdf1 +2 测时未同步「双处同步」规矩再犯（doc_lint 盲点）→762 双处同步 | 762 |
+| 2026-11-29 | 生图去水印（watermark=False） | 主人:「改成生图不带水印」。文档站 SPA 抓不到正文→官方 GitHub `OpenSenseNova/SenseNova-Skills` 实锤:T2I `build_payload` 恒带 `"watermark": False`(SKILL.md 注明**无水印免费公测将来可能收费**);`service/img/client.py` payload+测试断言钉住。**识图智能体双盲验**:旧图(未传参)右下角「日日新/sensenova」半透明水印实锤(~60% 不透明+投影)/新图(生产 generate_image,4.9MB/23.9s)四角放大+高通滤波**零水印**;后端已重启新代码(杀 spawn 孤儿子进程攥继承 socket 的新坑详见交付块) | 762 |
 | 2026-11-29 | 笔记页公式渲染 | 主人现场:「这篇笔记里面为什么会有 $$ 这类的字符?是未渲染出来吗」(note 12539 单摆原理)。取证:`backend/notes_out/2026-11-28-单摆原理.md` 存在=**「存为笔记」链路产物**,AI 答案里的 `$$F=-mg\sin\theta$$` 原样进了笔记,DB doc 无损坏。根因=NoteView 的渲染器 **section.ts 只 escapeHtml 不认公式**(定位是「自然语言+裸代码+裸图」启发式,从来没接 KaTeX;markdown.ts/问答侧早支持)。修三处:①段落 `flush()` 每行原文级 `splitMath`→占位→转义/行内md/引用→`restoreMath` 还原;②**独立成行 `$$…$$`** 出居中 `.math-block`;③**列表项**同样接公式(真机二跑才补:残留 2 处字面 $ 在 `<li>` 里)。占位保护是命门——`\frac/\sqrt` 反斜杠与公式内 `[1] ** |` 必须先切出再转义。真机 note 12539:**14 个公式全渲染、正文残留 `$` 归零**;截图目检标准排版。纯前端零基线变动 | 760 |
 | 2026-11-29 | 笔记正文重复渲染修复 | 主人现场:「导入的 md 笔记有重复内容,二下面讲了一遍 2.1 里又重复描述」。取证三层:**doc 里只有一份**(`训练模型`=1/`构建 Harness`=1)、**chunk 里只有一份**(子块+父块是 small-to-big 正常设计)——**纯前端 bug**。根因=`NoteView.vue` 正文区 `v-for="entry in toc"` 误用目录数组,而 toc 为了目录完整性把一个父块按路径段展开成多条(「三、Harness」+「3.1 两种…」=**同一父块的两条**),导致同段正文渲染两遍、还产生两个同 id 的 `sec-{chunk_id}` 锚点。修=正文改按**父块**走(`contentSections`,每块一次)+标题按**路径前缀去重前向发射**(「三」首现时作为 h2 出一次,3.2/3.3 只出各自 h3,document outline 不乱也不丢父级);路径裁剪逻辑抽 `headingSegments()` 单一真源供目录与正文共用。验证:逻辑探针 10/10 + **Playwright 真机**(note 12997 全部 h2 均 1x/「三、Harness」1 次/3.1 正文 1 次)+ 截图目检 | 760 |
 | 2026-11-29 | 生图模型（设置+问答+存笔记） | 主人:「设置里加一项生图模型,给 LLM 生图,这样笔记和问答都可以生图了」——三方向拍板:**OpenAI 兼容 images API / ```img 围栏触发 / 存笔记时携带**(organizer 不主动生图,成本可控)。①设置链路:迁移 0022 三件套 `img_base_url/img_api_key/img_model`(与 llm_* 同构;`resolve_img_config` **三项配齐才开**=按张计费防半配置烧钱;key 只回掩码);设置页「模型服务」卡下三行+.env.example IMG_* 兜底。②生图服务:`service/img/client.py`(urllib 与 LLMClient 同栈;b64_json/url 双形态;HTTP/网络错误统一 `ImageGenError` 带可读原因)+`materialize.py`(落库前扫 ```img 围栏→to_thread 调 API→`store_media`→围栏**原位换** `![alt](/api/media/{64hex})`;未配置/失败/**上限 2 张**三路降级为引用行——答案永不因生图失败而失败,无围栏时连设置都不读);FORMAT_GUIDE 加烧钱闸(**仅用户明确要图才出围栏,每轮最多 1 张,不主动配图**);问答两端点接线,流式每张图前发 status「正在生成图片(1/1)…」。③渲染+存笔记:markdown.ts renderInline 加图片分支(**src 白名单**只认 `/api/media/{64hex}` 与 `data:image/*`,外链/伪协议退字面文本防模型注入;独立图片行不套 `<p>`);md_parser **两处** resolver 识别 media URL 直接复用 key(**零二次下载/零二次生图费用**);summarizer+organizer 保留规则点名图片行原样保留;NoteView/灯箱/noteExport 零改动天然复用。探针 **13/13**(白名单/注入/表格/共存) | 760 |
@@ -57,7 +59,7 @@
 | 2026-11-23 | 联网搜索两级链 | Tavily 任何失败自动降级 DeepSeek Search，降级留痕 | 680 |
 | 2026-11-23 | 负例集创建批 | 负例 8→25 条，preflight v2 三段式 | 668 |
 
-测试基线 **760 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
+测试基线 **762 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
 
 **backlog #1/#3/#6 全部落地(2026-11-19 深夜续)**：#3 渲染回归探针 35 断言(探针当天抓出 `looksLikeCode` 把 `**粗体**` 开头段落吞成代码的真缺陷,400 父块对拍只 4 处变化全是修复)+ g2_eval 视觉通道修复(9 条 G0 假缺口)+ #6 帧选择评测(16 条题集,首跑 5 FAIL 全对应主人裁决)+ #1 驳回样本筛选工具(发现一个三方标注分歧待裁决)
 
@@ -121,7 +123,7 @@
 ### 测试基线
 
 ```
-cd backend && uv run pytest -q     →  760 passed, 1 xfailed（2026-11-29 生图批实测;743→756[生图设置+client+materialize 13 测]→760[存笔记图片链 4 测];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
+cd backend && uv run pytest -q     →  762 passed, 1 xfailed（2026-11-29 生图批实测;743→756[生图设置+client+materialize 13 测]→760[存笔记图片链 4 测]→762[生图 prompt 防回归 2 测];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
 ```
 
 基线轨迹：37 → 62 → 77 → 87 → 90 → 109 → 118 → 139（线 M）→ 176（线 Q 批1-8）

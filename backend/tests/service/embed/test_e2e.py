@@ -56,4 +56,6 @@ def test_markdown_to_chunks_to_embeddings():
     vecs = embed_passage([c.text for c in embeddable])
     assert vecs.shape == (len(embeddable), 1024)
     norms = np.linalg.norm(vecs, axis=1)
-    assert np.all(np.abs(norms - 1.0) < 1e-3), "所有子块向量应已单位化"
+    # 5e-3 容差:Qwen3 默认 bf16,Normalize 后有 ~2e-3 舍入(本地 GPU 恰好 <1e-3,
+    # CI CPU 实测 1.7e-3——换装批改了 test_embed 两处漏了这里,CI 首跑抓出)
+    assert np.all(np.abs(norms - 1.0) < 5e-3), "所有子块向量应已单位化"
