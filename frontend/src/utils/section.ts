@@ -10,6 +10,7 @@
  */
 
 import { renderMarkdown } from './markdown'
+import { renderTex, splitMath, type MathSpan } from './math'
 
 /** 笔记插图(GET /api/notes/{id} 的 images[]),只用到 media/src/alt */
 export interface SectionImage {
@@ -25,6 +26,32 @@ export interface ImageCursor {
 
 function escapeHtml(raw: string): string {
   return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+/**
+ * 正文里的数学片段 → HTML(KaTeX)。2026-11-29 修:笔记页此前完全不认 $ 公式,
+ * 「存为笔记」链路里 AI 答案的 $$…$$ 原样显示成字面字符(note 12539 单摆原理实锤)。
+ *
+ * 必须在**原文级**切(KaTeX 要原生反斜杠),切完把公式替换成占位,再做 HTML 转义/
+ * 行内 md/引用徽章——否则 \frac 里的反斜杠和公式里的 [1] ** | 会被后续步骤吃掉
+ * (与 markdown.ts renderInline 同一套习语)。
+ */
+function renderMathPlaceholders(raw: string): { text: string; math: string[] } {
+  const math: string[] = []
+  const text = splitMath(raw)
+    .map((part: string | MathSpan) => {
+      if (typeof part === 'string') return part
+      math.push(renderTex(part.tex, part.display))
+      return `\u0000MATH${math.length - 1}\u0000`
+    })
+    .join('')
+  return { text, math }
+}
+
+/** 占位还原(必须在转义/行内替换之后调) */
+function restoreMath(html: string, math: string[]): string {
+  if (math.length === 0) return html
+  return html.replace(/\u0000MATH(\d+)\u0000/g, (_m, i: string) => math[Number(i)] ?? '')
 }
 
 /**
@@ -337,10 +364,13 @@ export function renderSectionText(
       out.push(`<pre class="sec-code"><code>${escapeHtml(buffer.join('\n'))}</code></pre>`)
     } else {
       // 段落内单换行保留为 <br>(父块的换行本身有语义:步骤、条件列举);
-      // 行内 md(粗体/行内代码/斜体)先于出处引用渲染
-      out.push(
-        `<p>${buffer.map((l) => renderRefs(renderInlineMd(escapeHtml(l)), targets)).join('<br>')}</p>`,
-      )
+      // 行内 md(粗体/行内代码/斜体)先于出处引用渲染;
+      // 数学片段在原文级切出并占位,转义/行内替换之后还原(note 12539 修复)
+      const rendered = buffer.map((l) => {
+        const pre = renderMathPlaceholders(l)
+        return restoreMath(renderRefs(renderInlineMd(escapeHtml(pre.text)), targets), pre.math)
+      })
+      out.push(`<p>${rendered.join('<br>')}</p>`)
     }
     buffer = []
     bufferIsCode = null
@@ -363,6 +393,14 @@ export function renderSectionText(
       out.push(
         `<pre class="sec-code"${attrs}><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`,
       )
+      continue
+    }
+    // 独立成行的块级公式 $$…$$ → 居中展示块(note 12539:存为笔记的 AI 答案
+    // 把公式单独写成一行,直接按段落渲染会变成左对齐的字面 $ 字符)
+    const blockMath = raw.trim()
+    if (blockMath.startsWith('$$') && blockMath.endsWith('$$') && blockMath.length > 4) {
+      flush()
+      out.push(`<div class="md"><div class="math-block">${renderTex(blockMath.slice(2, -2), true)}</div></div>`)
       continue
     }
     // 图片标记优先:原位替换成真实插图
@@ -482,10 +520,14 @@ export function renderSectionText(
         break
       }
       const lis = items
-        .map(
-          (it) =>
-            `<li>${it.map((l) => renderRefs(renderInlineMd(escapeHtml(l)), targets)).join('<br>')}</li>`,
-        )
+        .map((it) => {
+          // 列表项同样要认公式(note 12539:操作步骤里的 $T=2\pi\sqrt{L/g}$ 曾显示成字面)
+          const rendered = it.map((l) => {
+            const pre = renderMathPlaceholders(l)
+            return restoreMath(renderRefs(renderInlineMd(escapeHtml(pre.text)), targets), pre.math)
+          })
+          return `<li>${rendered.join('<br>')}</li>`
+        })
         .join('')
       out.push(
         ulm !== null
