@@ -21,6 +21,9 @@ class SettingsRepo(Repo):
         llm_api_key: str | None = None,
         llm_model: str | None = None,
         tavily_api_key: str | None = None,
+        img_base_url: str | None = None,
+        img_api_key: str | None = None,
+        img_model: str | None = None,
         charter: str | None = None,
         nickname: str | None = None,
         age_band: str | None = None,
@@ -46,6 +49,13 @@ class SettingsRepo(Repo):
             row.llm_model = llm_model or None
         if tavily_api_key is not None:
             row.tavily_api_key = tavily_api_key or None
+        # 生图三件套(0022):与 llm_* 同语义;api_key 仅非空时更新(防误清)
+        if img_base_url is not None:
+            row.img_base_url = img_base_url or None
+        if img_api_key:
+            row.img_api_key = img_api_key
+        if img_model is not None:
+            row.img_model = img_model or None
         if charter is not None:
             row.charter = charter or None
         if nickname is not None:

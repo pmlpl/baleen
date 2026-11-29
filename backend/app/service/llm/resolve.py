@@ -36,6 +36,23 @@ async def resolve_llm_config(session: AsyncSession, owner_id: int) -> tuple[str,
     )
 
 
+async def resolve_img_config(session: AsyncSession, owner_id: int) -> tuple[str, str, str] | None:
+    """生图模型配置 ``(base_url, api_key, model)``;任一项缺失 → ``None``(功能整体关闭)。
+
+    与 resolve_llm_config 同口径:base_url/model 非密钥回退 .env 的 IMG_*,
+    api_key **不回退**必须自己配。生图按张计费,三项没配齐就整个关掉,
+    防止「配了 key 没配 model」这类半配置误烧钱——调用方拿到 None 走降级文案。
+    """
+    s = get_settings()
+    row = await _row(session, owner_id)
+    base = (row.img_base_url if row is not None else None) or s.img_base_url
+    model = (row.img_model if row is not None else None) or s.img_model
+    key = (row.img_api_key or "") if row is not None else ""
+    if not (base and key and model):
+        return None
+    return base, key, model
+
+
 async def resolve_tavily_key(session: AsyncSession, owner_id: int) -> str | None:
     """Tavily key:只看该用户自己的配置,不回退环境变量(不继承别人的 key)。"""
     row = await _row(session, owner_id)
@@ -123,6 +140,7 @@ __all__ = [
     "resolve_allow_diagrams",
     "resolve_bilibili_sessdata",
     "resolve_charter",
+    "resolve_img_config",
     "resolve_llm_budgets",
     "resolve_llm_config",
     "resolve_nickname",

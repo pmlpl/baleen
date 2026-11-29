@@ -98,6 +98,66 @@ def test_llm_budgets_clear_with_zero(env: SimpleNamespace) -> None:
     assert body["llm_max_output_tokens"] is None
 
 
+def test_image_model_roundtrip(env: SimpleNamespace) -> None:
+    """生图三件套(0022):PUT→GET 往返;key 只回掩码;空 key = 保持不变防误清。"""
+    resp = env.client.put(
+        "/api/settings",
+        json={
+            "img_base_url": "https://img.example.com/v1",
+            "img_api_key": "imgk-test-4321",
+            "img_model": "gpt-image-1",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["image_base_url"] == "https://img.example.com/v1"
+    assert body["image_model"] == "gpt-image-1"
+    assert body["image_api_key_set"] is True
+    assert body["image_api_key_tail"] == "4321"
+    assert "img_api_key" not in body  # 全文永不回显
+
+    # 空串清空 base_url/model → 回退 .env 的 IMG_*(测试环境默认空串)
+    resp = env.client.put("/api/settings", json={"img_base_url": "", "img_model": ""})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["image_base_url"] == get_settings().img_base_url
+    assert body["image_model"] == get_settings().img_model
+
+    # 空 key = 保持不变(与 llm_api_key 同口径)
+    env.client.put("/api/settings", json={"img_base_url": "https://img.example.com/v1"})
+    resp = env.client.put("/api/settings", json={"img_api_key": ""})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["image_api_key_set"] is True
+    assert body["image_api_key_tail"] == "4321"
+
+
+def test_resolve_img_config_gates_on_completeness(env: SimpleNamespace) -> None:
+    """resolve_img_config:三项齐 → 配置;缺任一项 → None(生图整体关闭,防半配置烧钱)。"""
+    from app.service.llm.resolve import resolve_img_config
+
+    env.client.put(
+        "/api/settings",
+        json={
+            "img_base_url": "https://img.example.com/v1",
+            "img_api_key": "imgk-complete-1111",
+            "img_model": "gpt-image-1",
+        },
+    )
+
+    async def _read():
+        async with env.shared["factory"]() as session:
+            return await resolve_img_config(session, env.owner_id)
+
+    base, key, model = env.client.portal.call(_read)
+    assert (base, model) == ("https://img.example.com/v1", "gpt-image-1")
+    assert key == "imgk-complete-1111"
+
+    # 清掉 model → None(缺一即关)
+    env.client.put("/api/settings", json={"img_model": ""})
+    assert env.client.portal.call(_read) is None
+
+
 def test_resolve_llm_budgets_reads_db(env: SimpleNamespace) -> None:
     """resolve_llm_budgets:用户填了 → 返回值;没填 → None(走兜底/不截断)。"""
     from app.service.llm.resolve import resolve_llm_budgets

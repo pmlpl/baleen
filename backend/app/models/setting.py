@@ -24,6 +24,12 @@ class AppSettings(Base):
     llm_base_url: Mapped[str | None] = mapped_column(Text)
     llm_api_key: Mapped[str | None] = mapped_column(Text)
     llm_model: Mapped[str | None] = mapped_column(Text)
+    # 生图模型三件套(0022,OpenAI 兼容 /v1/images/generations;与 llm_* 同构):
+    #   base_url/model NULL = 回退 .env 的 IMG_*;api_key NULL = 没配,生图整体关闭
+    #   (按张计费,没配齐就关——resolve_img_config 任一项缺失返回 None)
+    img_base_url: Mapped[str | None] = mapped_column(Text)
+    img_api_key: Mapped[str | None] = mapped_column(Text)
+    img_model: Mapped[str | None] = mapped_column(Text)
     # 工具链:库外问题的联网搜索(Tavily 免费档,1000 次/月)
     tavily_api_key: Mapped[str | None] = mapped_column(Text)
     # 抖音 cookie 字符串——已废弃：抖音改走 Playwright 免 cookie 提取（douyin_extractor.py）。

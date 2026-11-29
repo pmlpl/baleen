@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     charter: str = DEFAULT_CHARTER
 
+    # ---------- 生图模型(OpenAI 兼容 /v1/images/generations;与 LLM 同构) ----------
+    # api_key 不进这里(必须每用户在设置页自己配,不继承);base_url/model 可用 IMG_* 兜底
+    img_base_url: str = ""
+    img_model: str = ""
+
     # ---------- 认证(JWT)----------
     # ⚠️ 默认值仅供本地开发;部署前必须在 .env 里换成随机长串(改了会让已签发的 token 全部失效)
     jwt_secret: str = "dev-only-insecure-secret-change-me"

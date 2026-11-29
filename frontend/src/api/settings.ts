@@ -11,6 +11,11 @@ export interface AppSettingsView {
   api_key_tail: string
   tavily_set: boolean
   tavily_tail: string
+  /** 生图模型三件套(0022):三项配齐生图才可用;key 只回掩码 */
+  image_base_url: string
+  image_model: string
+  image_api_key_set: boolean
+  image_api_key_tail: string
   /** null = 不截断,整篇喂模型 */
   llm_context_tokens: number | null
   /** null = 用 organizer 兜底(131072) */
@@ -29,6 +34,10 @@ export interface SettingsUpdate {
   llm_api_key?: string | null
   llm_model?: string | null
   tavily_api_key?: string | null
+  /** 生图三件套:语义与 llm_* 相同(null/缺省=不变,空串=清空回退 .env;key 空串=不变) */
+  img_base_url?: string | null
+  img_api_key?: string | null
+  img_model?: string | null
   /** null/缺省 = 保持不变;0 = 清空回退兜底 */
   llm_context_tokens?: number | null
   llm_max_output_tokens?: number | null

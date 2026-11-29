@@ -19,6 +19,11 @@ const keySet = ref(false)
 const tavilyKey = ref('')
 const tavilyTail = ref('')
 const tavilySet = ref(false)
+const imgBaseUrl = ref('')
+const imgModel = ref('')
+const imgApiKey = ref('')
+const imgKeyTail = ref('')
+const imgKeySet = ref(false)
 const contextTokens = ref('')
 const outputTokens = ref('')
 const allowDiagrams = ref(true)
@@ -39,6 +44,10 @@ async function load(): Promise<void> {
     keySet.value = s.api_key_set
     tavilyTail.value = s.tavily_tail
     tavilySet.value = s.tavily_set
+    imgBaseUrl.value = s.image_base_url
+    imgModel.value = s.image_model
+    imgKeyTail.value = s.image_api_key_tail
+    imgKeySet.value = s.image_api_key_set
     contextTokens.value = s.llm_context_tokens != null ? String(s.llm_context_tokens) : ''
     outputTokens.value = s.llm_max_output_tokens != null ? String(s.llm_max_output_tokens) : ''
     allowDiagrams.value = s.allow_diagrams
@@ -62,6 +71,9 @@ async function save(): Promise<void> {
       llm_api_key: apiKey.value.trim() || null,
       llm_model: model.value.trim() || null,
       tavily_api_key: tavilyKey.value.trim() || null,
+      img_base_url: imgBaseUrl.value.trim() || null,
+      img_api_key: imgApiKey.value.trim() || null,
+      img_model: imgModel.value.trim() || null,
       // 空 = 保持不变;0 = 清空回退兜底;正数 = 用户填的上限
       llm_context_tokens: ctx === '' ? null : Number(ctx),
       llm_max_output_tokens: out === '' ? null : Number(out),
@@ -71,8 +83,11 @@ async function save(): Promise<void> {
     keySet.value = s.api_key_set
     tavilyTail.value = s.tavily_tail
     tavilySet.value = s.tavily_set
+    imgKeyTail.value = s.image_api_key_tail
+    imgKeySet.value = s.image_api_key_set
     apiKey.value = ''
     tavilyKey.value = ''
+    imgApiKey.value = ''
     saved.value = true
     // 通知闸门:配好 key 后可以进入下一步(章程)
     markKeyConfigured(s.api_key_set)
@@ -122,6 +137,28 @@ onMounted(() => {
             autocomplete="off"
           />
           <span v-if="keySet" class="muted key-hint">已设置(末四位 {{ keyTail }})</span>
+        </label>
+        <label class="field">
+          <span class="field-label" title="对应后端配置 IMG_BASE_URL">生图网关地址(可选)</span>
+          <input
+            v-model="imgBaseUrl"
+            class="input"
+            type="text"
+            placeholder="https://api.openai.com/v1"
+          />
+        </label>
+        <label class="field">
+          <span class="field-label" title="对应后端配置 IMG_MODEL">生图模型</span>
+          <input v-model="imgModel" class="input" type="text" placeholder="gpt-image-1 …" />
+        </label>
+        <label class="field field--last">
+          <span class="field-label">生图 API Key</span>
+          <PasswordInput
+            v-model="imgApiKey"
+            placeholder="留空保持不变"
+            autocomplete="off"
+          />
+          <span v-if="imgKeySet" class="muted key-hint">已设置(末四位 {{ imgKeyTail }})</span>
         </label>
       </div>
 
