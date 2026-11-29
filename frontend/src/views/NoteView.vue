@@ -116,27 +116,34 @@ interface TocEntry {
  * (2026-11-25 note 9353 实锤:目录只有一和四)。展开后按路径前缀去重,
  * 已有独立父块的层级(如一/四)不会重复出现。
  */
+/**
+ * 父块的 heading_path → 逐段标题(裁掉与笔记标题相同的根段)。
+ *
+ * 目录与正文排版共用这一份裁剪逻辑(单一真源):标题可能被截断,容忍前缀关系。
+ */
+function headingSegments(parent: NoteParent, title: string): string[] {
+  const raw = (parent.heading_path ?? '').trim()
+  if (raw === '') return []
+  const parts = raw
+    .split('>')
+    .map((p) => p.trim())
+    .filter((p) => p !== '')
+  if (parts.length > 1) {
+    const head = parts[0] as string
+    if (head === title || title.startsWith(head) || head.startsWith(title)) {
+      parts.shift()
+    }
+  }
+  return parts
+}
+
 const toc = computed<TocEntry[]>(() => {
   if (note.value === null) return []
   const title = note.value.title
   const entries: TocEntry[] = []
   const seen = new Set<string>()
   for (const parent of note.value.parents) {
-    const raw = (parent.heading_path ?? '').trim()
-    let parts: string[] = []
-    if (raw !== '') {
-      parts = raw
-        .split('>')
-        .map((p) => p.trim())
-        .filter((p) => p !== '')
-      // 去掉开头与笔记标题相同的那一段(它只是根);标题可能被截断,容忍前缀关系
-      if (parts.length > 1) {
-        const head = parts[0] as string
-        if (head === title || title.startsWith(head) || head.startsWith(title)) {
-          parts.shift()
-        }
-      }
-    }
+    const parts = headingSegments(parent, title)
     if (parts.length === 0) {
       const key = `p${parent.chunk_id}`
       if (!seen.has(key)) {
@@ -155,6 +162,45 @@ const toc = computed<TocEntry[]>(() => {
     })
   }
   return entries
+})
+
+/** 正文的一节 = 一个父块(内容只渲染一次)+ 它尚未出现过的祖先标题 */
+interface ContentSection {
+  parent: NoteParent
+  /** 本节要先渲染的标题(从最浅未出现层级到本节叶子);空数组 = 无标题的「正文」 */
+  headings: { label: string; depth: number }[]
+}
+
+/**
+ * 正文排版用节列表:**一个父块只出一次**(2026-11-29 修重复正文)。
+ *
+ * 曾经的 bug:正文区直接 ``v-for="entry in toc"``,而 toc 为了目录完整性把一个父块
+ * 按路径段展开成多条(「三、Harness」+「3.1 两种…」是**同一个父块**的两条),
+ * 于是同一段正文被渲染两遍,还产生两个同 id 的 ``sec-{chunk_id}`` 锚点
+ * (note 12997 实锤:3.1 的正文在屏上出现两次)。
+ *
+ * 修法:正文按父块走(每块一次),标题按**路径前缀去重前向发射**——
+ * 「三」第一次出现时作为 h2 渲染一次,后续 3.2/3.3 只出各自 h3,
+ * 文档大纲不乱、「三」也不会丢。目录仍用 toc(点「三」跳到它下第一个父块)。
+ */
+const contentSections = computed<ContentSection[]>(() => {
+  if (note.value === null) return []
+  const title = note.value.title
+  const seenPrefixes = new Set<string>()
+  const out: ContentSection[] = []
+  for (const parent of note.value.parents) {
+    const parts = headingSegments(parent, title)
+    const headings: { label: string; depth: number }[] = []
+    parts.forEach((seg, i) => {
+      const prefix = parts.slice(0, i + 1).join(' > ')
+      if (!seenPrefixes.has(prefix)) {
+        seenPrefixes.add(prefix)
+        headings.push({ label: seg, depth: i })
+      }
+    })
+    out.push({ parent, headings })
+  }
+  return out
 })
 
 /** 每个父块 id → 它的排版后 HTML(按父块顺序消费图片清单,v16) */
@@ -521,19 +567,24 @@ async function exportNote(): Promise<void> {
         <!-- 右栏:整篇连续正文,每节一个锚点;插图点击委托到灯箱 -->
         <article ref="contentEl" class="content" @click="onContentClick">
           <section
-            v-for="entry in toc"
-            :id="`sec-${entry.parent.chunk_id}`"
-            :key="entry.parent.chunk_id"
+            v-for="sec in contentSections"
+            :id="`sec-${sec.parent.chunk_id}`"
+            :key="sec.parent.chunk_id"
             class="sec-block"
           >
-            <h2 v-if="entry.label !== '正文'" class="sec-heading" :data-depth="entry.depth">
-              {{ entry.label }}
+            <h2
+              v-for="h in sec.headings"
+              :key="`${sec.parent.chunk_id}-${h.depth}`"
+              class="sec-heading"
+              :data-depth="h.depth"
+            >
+              {{ h.label }}
             </h2>
             <!-- 父块原文经 renderSectionText 分块(段落/代码)并逐行转义,不是原文直插 -->
-            <div class="sec" v-html="htmlById.get(entry.parent.chunk_id)" />
+            <div class="sec" v-html="htmlById.get(sec.parent.chunk_id)" />
           </section>
 
-          <p v-if="toc.length === 0" class="empty">这条笔记没有可显示的内容。</p>
+          <p v-if="contentSections.length === 0" class="empty">这条笔记没有可显示的内容。</p>
         </article>
       </div>
     </template>
