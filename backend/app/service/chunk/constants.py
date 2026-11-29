@@ -12,7 +12,9 @@ MIN_CHARS = 250
 MAX_CHARS = 400
 # bge tokenizer 实测 token 硬上限(留 32 token 余量给 512 的 max_seq_length)
 HARD_TOKEN_LIMIT = 480
-# bge-large-zh-v1.5 的 max_seq_length(超过即被静默截断,用于算 chunks_truncated)
+# 切块截断统计的保守口径(2026-11-29 换 Qwen3-Embedding-0.6B 后真模型 max=32K,
+# 实际永不触发;切块尺寸纪律维持 300/400/480 不变——那是消融实验校准过的,重切
+# 会作废校准。MODEL_MAX_TOKENS 保留 512 作为「至少不超过」的护栏口径)
 MODEL_MAX_TOKENS = 512
 # 不做重叠(理由见 ADR §3:父块整节喂 LLM 已消化跨块断裂)
 OVERLAP = 0

@@ -7,7 +7,7 @@ name: CI
 #
 # ⚠️ pytest 摘要门（下面 grep 的 720）与 STATUS 基线同数——动了测试的批次
 #    必须同步升这里和 STATUS（同一条「基线只增不降」纪律）。
-# CI 与本地同口径的前提：下载 bge 模型（含图编辑 PUT 等测试真走嵌入，
+# CI 与本地同口径的前提：下载嵌入模型（含图编辑 PUT 等测试真走嵌入，
 # 缺模型不是 skip 是 fail，因此不能省）；embed 单测也因模型在场而全跑。
 
 on:
@@ -39,7 +39,7 @@ jobs:
       EMBED_WARMUP_ON_STARTUP: "false"
       EVAL_CAPTURE_ENABLED: "false"
       # conftest 只在「未设置」时才从根 .env.example 读——CI 显式指到工作区里的模型
-      EMBEDDING_MODEL_PATH: ${{ github.workspace }}/models/bge-large-zh-v1.5
+      EMBEDDING_MODEL_PATH: ${{ github.workspace }}/models/Qwen3-Embedding-0.6B
     steps:
       - uses: actions/checkout@v4
 
@@ -50,17 +50,17 @@ jobs:
       - name: 安装依赖（uv.lock 冻结；torch 首次较慢，走 setup-uv 缓存）
         run: uv sync --project backend --frozen
 
-      - name: bge 嵌入模型（actions/cache 命中则秒过）
+      - name: 嵌入模型（actions/cache 命中则秒过）
         uses: actions/cache@v4
         with:
-          path: models/bge-large-zh-v1.5
-          key: bge-large-zh-v1.5
+          path: models/Qwen3-Embedding-0.6B
+          key: Qwen3-Embedding-0.6B
 
-      - name: 下载 bge 模型（huggingface_hub 是 sentence-transformers 的传递依赖，不新增依赖）
+      - name: 下载嵌入模型（huggingface_hub 是 sentence-transformers 的传递依赖，不新增依赖）
         run: >-
           uv run --project backend python -c
           "from huggingface_hub import snapshot_download;
-          snapshot_download('BAAI/bge-large-zh-v1.5', local_dir='models/bge-large-zh-v1.5')"
+          snapshot_download('Qwen/Qwen3-Embedding-0.6B', local_dir='models/Qwen3-Embedding-0.6B')"
 
       - name: 迁移到 head（CI 是空库，API/worker 测试依赖 schema）
         working-directory: backend

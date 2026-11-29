@@ -1,7 +1,7 @@
 """向量化器单测(AGENTS §5 决策4 / ADR 0002)。
 
-需要本地 bge-large-zh-v1.5 模型;路径由 conftest 从 .env.example 注入。
-无模型时整体 skip。
+需要本地嵌入模型(EMBEDDING_MODEL_PATH,当前 Qwen3-Embedding-0.6B);
+路径由 conftest 从 .env.example 注入。无模型时整体 skip。
 """
 
 from __future__ import annotations
@@ -25,7 +25,9 @@ def test_query_dim_and_unit_norm():
 
     v = embed_query("什么是闭包")
     assert v.shape == (1024,)
-    assert abs(np.linalg.norm(v) - 1.0) < 1e-3, "模型自带 Normalize,输出应已单位化"
+    # 5e-3 容差:Qwen3 默认 bf16,Normalize 后有 ~2e-3 舍入(bge fp32 时代是 1e-3);
+    # 生产向量落库即 HALFVEC(fp16),精度预算一致
+    assert abs(np.linalg.norm(v) - 1.0) < 5e-3, "模型自带 Normalize,输出应已(近似)单位化"
 
 
 def test_passage_dim_and_unit_norm():
@@ -34,11 +36,11 @@ def test_passage_dim_and_unit_norm():
     vs = embed_passage(["闭包是函数与其词法环境的组合。", "内存泄漏常发生在闭包持有引用时。"])
     assert vs.shape == (2, 1024)
     norms = np.linalg.norm(vs, axis=1)
-    assert np.all(np.abs(norms - 1.0) < 1e-3)
+    assert np.all(np.abs(norms - 1.0) < 5e-3)  # bf16 舍入,见 test_query_dim_and_unit_norm
 
 
-def test_asymmetry_query_has_prefix():
-    """非对称检索:query 加前缀,passage 不加 → 同一文本两者向量不同。"""
+def test_asymmetry_query_differs_from_passage():
+    """非对称检索:query 侧带指令(ST prompt 或字符串前缀),passage 裸文本 → 同一文本两者向量不同。"""
     from app.service.embed import embed_passage, embed_query
 
     q = embed_query("闭包")

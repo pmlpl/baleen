@@ -1,6 +1,9 @@
 """向量化器(AGENTS.md §5 决策4、ADR 0002/0004)。
 
-bge-large-zh-v1.5(1024 维,本地)。非对称检索:query 加前缀、passage 不加。
+模型路径由 EMBEDDING_MODEL_PATH 配置(2026-11-29 起 Qwen3-Embedding-0.6B,
+1024 维,三模型实测中文 R@5 52.6%→63.2%、跨语言 33.3%→100%,见 eval_embed_models_report)。
+非对称检索的机制随模型走:模型自带 query 指令(ST prompts 配置,Qwen3 系)→ 用
+prompt_name;没有(bge 系)→ 退回字符串前缀 QUERY_PREFIX。passage 侧一律裸文本。
 device 自动降级(cuda if available else cpu)——答辩机器可能没有 GPU。
 模型自带 Normalize → 输出已 L2 归一化,直接用内积,不再重复归一化。
 """
@@ -18,7 +21,7 @@ from app.core.config import get_settings
 
 log = logging.getLogger(__name__)
 
-# 非对称检索:query 必须加这个前缀,passage 不加(AGENTS §5)
+# 非对称检索的字符串前缀(仅 bge 系模型用;Qwen3 系走模型自带 query 指令)
 QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
 
 _model: SentenceTransformer | None = None
@@ -66,7 +69,11 @@ def _load_unlocked() -> SentenceTransformer:
     t0 = time.perf_counter()
     _model = SentenceTransformer(path, device=dev)
     _load_seconds = time.perf_counter() - t0
-    log.info("embedding model loaded in %.1fs", _load_seconds)
+    log.info(
+        "embedding model loaded in %.1fs; prompts=%s",
+        _load_seconds,
+        list((getattr(_model, "prompts", None) or {}).keys()) or "无(query 走字符串前缀)",
+    )
     return _model
 
 
@@ -90,5 +97,19 @@ def embed_passage(texts: list[str], batch_size: int | None = None) -> np.ndarray
 
 
 def embed_query(text: str) -> np.ndarray:
-    """查询向量化(加前缀,非对称检索)。"""
+    """查询向量化(非对称检索)。
+
+    模型自带 query 指令(prompts 配置里有 "query",Qwen3 系)→ 用 prompt_name 走官方指令;
+    否则退回 bge 系的字符串前缀。两侧指令必须配对:passage 侧永远裸文本。
+    """
+    model = _load()
+    if "query" in (getattr(model, "prompts", None) or {}):
+        return model.encode(
+            [text],
+            prompt_name="query",
+            batch_size=1,
+            normalize_embeddings=False,  # 模型自带 Normalize
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )[0]
     return embed_passage([QUERY_PREFIX + text])[0]

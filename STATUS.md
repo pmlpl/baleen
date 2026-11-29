@@ -10,10 +10,11 @@
 
 ## 📌 当前状态速览（★ 新会话只读这一节就够，维护者：协调方）
 
-**最后更新**：2026-11-28（拖书拖影去字;此前同日：存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
+**最后更新**：2026-11-29（嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
 
 | 日期 | 批次 | 一句话 | pytest |
 |---|---|---|---|
+| 2026-11-29 | 嵌入模型换装 Qwen3-Embedding-0.6B | 主人导入全英文 README 后中文召回不了(12540)。联网调研:Qwen3-Embedding MTEB 多语言 0.6B=70.58 碾压 bge-m3≈59,但 C-MTEB 中文子集 bge-zh 仍领先→**用自己的语料实测拍板**:三模型 spike(1752 子块+22 查询,本地 GPU)Qwen3 中文 R@5 52.6→**63.2%**、MRR@10 0.284→**0.531**、跨语言(中文问英文笔记)33.3→**100%**、耗时 52→**25s**;bge-m3 中文倒退出局;翻译方案由调研否决(术语风险+烧 token,多语言嵌入为主路)。换装单模型零架构改动:.env/.env.example 路径(主人授权)+EMBEDDING_MODEL 改路径派生(embeddings 主键 (chunk_id,model) 多模型共存,检索按 model 过滤,旧 bge 行留库不参与检索)+embed_query 指令感知(ST prompts 有 query→prompt_name,否则退回 bge 字符串前缀)+480/512 切块纪律不动(消融校准过)+回填 1752 子块 31s+ci.yml 换模型+范数容差 1e-3→5e-3(Qwen3 bf16,生产向量本就 HALFVEC fp16)。生产链路 ablation 63.2% 与 spike 一致;活体中文问英文笔记 TOP1 命中(188ms) | 743 |
 | 2026-11-28 | 拖书拖影去字 | 主人现场:「被拉过来的书本不要显示文字会更好看」——书架 dragstart 自绘拖影原带竖排书名题签。改=不写 textContent,拖影只留空白小书卡(书脊色+纸面渐变+倾斜);CSS 题签排版六项死样式(padding/font/color/line-height/text-align/overflow)一并清;列表卡与书架书两入口共用一个 onDragStart 一次全生效;探针实拍 textContent 空串 | 743 |
 | 2026-11-28 | 存笔记等待补加载反馈 | 主人现场:点「存为笔记」到「涉及 X 个主题」出现前零反馈(planningNote 只挡重入,模板无渲染),执行段(选完方案→成文,更长)也只有按钮变灰。修=复用思考中 thinking-strip 习语,一处渲染两状态(正在提炼可整理的主题…/正在生成笔记…),aria-live 同款;纯模板 6 行零新样式 | 743 |
 | 2026-11-28 | 流式中途断流带真实原因上抛 | 自制网关 429 诊断(池限流,日志 §6)收口可诊断性:LLM 网络层异常在 client.chat_stream 统一包装成 LLMError 子类带原因上抛(开流连接失败/读流中断 IncompleteRead/读超时「X 秒无新增数据」——此前裸抛 OSError,agent 的 except LLMError 接不住,SSE 端点只报通用兜底「流式回答中断,请重试」,真实原因全吞);agent 流式已放行增量后失败改重抛不回落(回落=决策树重播一份新答案接在已放行文本后=重复正文事故),零增量回落语义不变;+7 测,双库 743 同口径 | 743 |
@@ -206,7 +207,7 @@ cd backend && uv run pytest -q     →  733 passed, 1 xfailed（2026-11-28 帧�
 ### 环境要点
 
 - **Docker 必须跑**：`docker compose ps`（db + redis）
-- **模型路径**：本地 `bge-large-zh-v1.5`（约 1.21 GB，**不在仓库内**），路径由 `.env` 的 `EMBEDDING_MODEL_PATH` 指定
+- **模型路径**：本地 `Qwen3-Embedding-0.6B`（约 1.19 GB，**不在仓库内**），路径由 `.env` 的 `EMBEDDING_MODEL_PATH` 指定（2026-11-29 从 bge-large-zh-v1.5 换装，三模型实测见交付块；embeddings.model 列随路径派生，旧 bge 向量行留库不参与检索）
 - **配置**：`.env`（从 `.env.example` 复制；**已 gitignore，永不提交**）
 - **临时服务器清理**：见 `HANDOFF.md` §3.1（必须 `taskkill /T`，曾留下 17 小时的孤儿 uvicorn）
 - **LLM 上游额度（实测教训，重要）**：

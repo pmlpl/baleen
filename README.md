@@ -44,7 +44,7 @@ G2 归属闸 ── 属不属于这个知识库、有没有可复用知识？（
   ↓
 accept / partial / reject  ── reject 可申诉，partial 只抽有价值部分
   ↓
-切块（≤400 汉字）→ 向量化（本地 bge-large-zh-v1.5）→ 混合检索（向量 + 全文 + RRF 重排）
+切块（≤400 汉字）→ 向量化（本地 Qwen3-Embedding-0.6B，中英跨语言）→ 混合检索（向量 + 全文 + RRF 重排）
   ↓
 追问 + 带出处的回答（SSE 流式，[NO_KB] 时兜底联网/AI 自身知识）
 ```
@@ -70,7 +70,7 @@ accept / partial / reject  ── reject 可申诉，partial 只抽有价值部�
 |---|---|
 | 后端 | Python 3.13 / FastAPI / SQLAlchemy 2 async / arq + Redis |
 | 数据库 | PostgreSQL 17 + pgvector（HNSW）+ pg_trgm |
-| 向量 | 本地 `bge-large-zh-v1.5`（1024 维，GPU 加速） |
+| 向量 | 本地 `Qwen3-Embedding-0.6B`（1024 维，多语言，GPU 加速） |
 | 前端 | Vue 3 + TypeScript / Vite / Pinia（渲染：手写 markdown + KaTeX + mermaid + markmap + demo 沙箱） |
 | LLM | OpenAI 兼容协议（DeepSeek 等），每用户独立配置 |
 | 视频 | faster-whisper（small，GPU）+ PySceneDetect + Playwright（抖音免 cookie / B 站兜底） |
