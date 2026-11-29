@@ -171,7 +171,7 @@ $env:NODE_USE_ENV_PROXY='1'   # Node 24 的 fetch 才认环境代理
 ```powershell
 # ---------- 依赖服务 ----------
 docker compose up -d                 # postgres + redis
-docker compose logs -f backend       # 看后端日志
+docker compose logs -f db            # 数据库容器日志(后端不在 compose 里,日志看 fastapi dev 控制台)
 docker compose exec db psql -U baleen -d baleen   # 进数据库
 
 # ---------- 后端 ----------
@@ -206,7 +206,7 @@ uv run ruff format --check app tests # format 检查;重排: uv run ruff format 
 
 # ---------- 评测 ----------
 python eval/scripts/candidates.py --samples eval/inputs/samples --out eval/inputs/candidates.csv
-python eval/scripts/runner.py --samples eval/samples --out eval/preds.csv --predictor fake
+python eval/scripts/runner.py --samples eval/inputs/samples --out eval/runs/preds.csv --predictor fake
 python eval/scripts/metrics.py --labels eval/inputs/labels.csv --preds eval/runs/preds.csv --split test
 ```
 

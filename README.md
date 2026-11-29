@@ -116,8 +116,8 @@ pnpm install
 pnpm dev                          # http://localhost:5173
 ```
 
-> 首次导入较慢：bge 嵌入模型冷启动加载，后端启动时后台预热。
-> `.env` 配置见 `.env.example`（LLM 网关 / API Key / Tavily / 嵌入模型路径）。
+> 首次导入较慢：嵌入模型（Qwen3-Embedding-0.6B）冷启动加载，后端启动时后台预热。
+> `.env` 配置见 `.env.example`（LLM 网关 / API Key / 嵌入模型路径；Tavily key 在设置页配置）。
 > 新注册账号需到设置页配置自己的 LLM API Key 才能导入。
 
 ## 📜 文档索引
