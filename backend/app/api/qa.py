@@ -40,6 +40,7 @@ from app.api.library import RetrieveDep
 from app.models.qa import QaMessage, QaSession
 from app.repo.notes import NotesRepo
 from app.repo.qa import QaRepo
+from app.service.img.materialize import materialize_images
 from app.service.llm import LLMError
 from app.service.qa.agent import run_agent, run_agent_iter
 from app.service.qa.answerer import ContextHit, QaResult, attach_images
@@ -331,6 +332,11 @@ async def chat(
             if ev["type"] == "result":
                 fields = ev
 
+    # 5.5) 兑现 ```img 生图围栏(答案落库前原位替换;非流式丢弃 status 事件,无流可发)
+    async for ev in materialize_images(fields["answer_text"], session, owner_id):
+        if ev["type"] == "result":
+            fields["answer_text"] = ev["text"]
+
     # 5) 存 assistant 消息 + 整体 commit(失败全回滚)+ 冻结分段摘要(共享 _persist_assistant_round)
     assistant_msg = await _persist_assistant_round(rnd, session, fields=fields)
 
@@ -457,6 +463,13 @@ async def chat_stream_endpoint(
                         yield _sse("delta", {"text": ev["text"]})
                     elif ev["type"] == "result":
                         fields = ev
+
+            # 5.5) 兑现 ```img 生图围栏(落库前原位替换;status 映射 SSE,回答增量已放行完不重播)
+            async for ev in materialize_images(fields["answer_text"], session, owner_id):
+                if ev["type"] == "status":
+                    yield _sse("status", {"text": ev["text"]})
+                elif ev["type"] == "result":
+                    fields["answer_text"] = ev["text"]
 
             assistant_msg = await _persist_assistant_round(rnd, session, fields=fields)
             yield _sse(
