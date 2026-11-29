@@ -110,12 +110,28 @@ FORMAT_GUIDE = (
     "宽度自适应容器、整体高度 ≤450px、界面用中文标签;"
     "**科学规律是红线**(光沿直线传播、守恒律、公式关系不可错);"
     "禁 alert/confirm/prompt;JS 逻辑写完自查一遍,运行报错=演示报废。\n"
-    "- **用户明确要画图/生成图片/配图时** → 用 ```img 代码块,围栏内**只写一行生图提示词**"
-    "(主体+风格+构图写具体,别写「一张图」这种抽象需求);每轮最多 1 张(生图按张计费);"
-    "mermaid/svg 讲得清的图别用 ```img——它留给照片级/艺术图;"
-    "**用户没要求就绝不输出 ```img**,不要给普通答案主动配图;\n"
     "- 简单问题别硬造图表,两三句话说清就好。\n\n"
 )
+
+# 生图条目只在**用户配好了生图模型**时才进 prompt(2026-11-29):
+# - 不配时模型完全不知道有这个能力,自然不会瞎输出 ```img(旧行为不变);
+# - 配了时给**明确分流**:要真实感/照片/插画 → img,要结构示意/流程/公式图 → svg/mermaid。
+#   分流写死是刚需——早先措辞「svg 讲得清的别用 img」太保守,模型看到「画个示意图」
+#   一律投奔 svg,配了生图也用不上(主人 2026-11-29 现场)。
+IMG_GUIDE = (
+    "- **生图能力已启用**。用户要求「画一张图/生成图片/配图/来张插画」时,"
+    "判断要什么类型:\n"
+    "  · **真实感画面/照片/插画/艺术效果**(人物、风景、实物、氛围图)→ 用 ```img 代码块,"
+    "围栏内**只写一行生图提示词**(主体 + 风格 + 构图写具体,别写「一张图」这种抽象需求);\n"
+    "  · **结构示意/流程/关系/公式图解**(流程图、架构图、几何关系、坐标曲线)"
+    "→ 仍用 ```mermaid 或 ```svg(矢量图更清晰,且零成本);\n"
+    "  每轮最多 1 张(生图按张计费);**用户没要求就绝不输出 ```img**,不给普通答案主动配图。\n"
+)
+
+
+def format_guide(*, img_enabled: bool = False) -> str:
+    """输出格式指引;``img_enabled`` 为 True 时补上生图分流条目(默认关=旧行为)。"""
+    return FORMAT_GUIDE + (IMG_GUIDE if img_enabled else "")
 
 
 def _greet_line(nickname: str | None) -> str:
@@ -123,7 +139,7 @@ def _greet_line(nickname: str | None) -> str:
     return f"用户的名字是「{nickname}」,交流时自然地用这个称呼。" if nickname else ""
 
 
-def _system_prompt(nickname: str | None = None) -> str:
+def _system_prompt(nickname: str | None = None, *, img_enabled: bool = False) -> str:
     return (
         "你是「baleen」个人笔记库的问答助手。"
         + _greet_line(nickname)
@@ -228,6 +244,7 @@ def build_qa_messages(
     ref_notes: list[dict[str, str]] | None = None,
     attachments: list[dict[str, str]] | None = None,
     digest_summaries: list[str] | None = None,
+    img_enabled: bool = False,
 ) -> tuple[list[dict[str, str]], dict]:
     """组装 system + 历史 + 当前消息;命中片段编号塞进 <context>,按 token 预算截断。
 
@@ -243,7 +260,7 @@ def build_qa_messages(
     ``attachments`` 是用户本次上传的参考文件 [{name, text}](不入库,纯对话上下文);
     块平行于 ``<referenced_notes>``,按 ``ATTACHMENT_TOKEN_BUDGET`` 截断。
     """
-    system = _system_prompt(nickname)
+    system = _system_prompt(nickname, img_enabled=img_enabled)
     ref_block = _ref_notes_block(ref_notes or [])
     att_block = _reference_files_block(attachments or [])
     # 固定开销:system + 三个块包装 + "问题:" 行 + 余量
@@ -342,6 +359,7 @@ def build_web_answer_messages(
     ref_notes: list[dict[str, str]] | None = None,
     attachments: list[dict[str, str]] | None = None,
     digest_summaries: list[str] | None = None,
+    img_enabled: bool = False,
 ) -> list[dict[str, str]]:
     """库外问题的消息组装:system(+digest) → 历史重放 →
     当前 user(引用块 + 附件块 + <web_context> + 问题)。"""
@@ -355,8 +373,11 @@ def build_web_answer_messages(
     current_user = (
         f"{ref_block}{att_block}<web_context>\n{context}\n</web_context>\n\n问题:{question.strip()}"
     )
-    # 无昵称时与 WEB_SYSTEM_PROMPT 字节一致(保持前缀缓存/等价性)
+    # 无昵称且未启用生图时与 WEB_SYSTEM_PROMPT 字节一致(保持前缀缓存/等价性);
+    # 启用生图时追加 img 分流条目(联网路径同样能画图)
     system = WEB_SYSTEM_PROMPT + (f"\n{_greet_line(nickname)}" if nickname else "")
+    if img_enabled:
+        system += "\n" + IMG_GUIDE
     messages: list[dict[str, str]] = [{"role": "system", "content": system}]
     digest_block = compose_digest_block(digest_summaries or [])
     if digest_block:
@@ -397,6 +418,7 @@ def answer_web(
     attachments: list[dict[str, str]] | None = None,
     images: list[dict] | None = None,
     digest_summaries: list[str] | None = None,
+    img_enabled: bool = False,
 ) -> QaResult:
     """库外问题:联网搜索结果 → LLM → 带 [W n] 来源标注的回答(citations.note_id=None)。
 
@@ -412,6 +434,7 @@ def answer_web(
         ref_notes=ref_notes,
         attachments=attachments,
         digest_summaries=digest_summaries,
+        img_enabled=img_enabled,
     )
     if images:
         attach_images(messages, images)
@@ -481,6 +504,7 @@ def answer(
     attachments: list[dict[str, str]] | None = None,
     images: list[dict] | None = None,
     digest_summaries: list[str] | None = None,
+    img_enabled: bool = False,
 ) -> QaResult:
     """问答:命中片段 + 对话历史 → LLM → 带出处的答案。
 
@@ -500,6 +524,7 @@ def answer(
         ref_notes=ref_notes,
         attachments=attachments,
         digest_summaries=digest_summaries,
+        img_enabled=img_enabled,
     )
     if images:
         attach_images(messages, images)

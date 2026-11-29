@@ -189,9 +189,19 @@ def test_store_media_reject_degrades(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_format_guide_img_rule_gated(monkeypatch: pytest.MonkeyPatch) -> None:
-    """FORMAT_GUIDE 生图规则:明确要图才出围栏 + 每轮上限 + 不主动配图(烧钱闸)。"""
-    from app.service.qa.answerer import FORMAT_GUIDE
+    """生图分流条目**按配置门控**(2026-11-29 二次修):没配生图模型时 prompt 里
+    完全不出现 img 条目(模型不知道有这个能力,旧行为);配了才出现,且写清分流规则。"""
+    from app.service.qa.answerer import IMG_GUIDE, format_guide
 
-    assert "```img" in FORMAT_GUIDE
-    assert "每轮最多 1 张" in FORMAT_GUIDE  # 按张计费的闸
-    assert "用户没要求就绝不输出" in FORMAT_GUIDE  # 防主动配图烧钱
+    # 默认关:普通回答的 prompt 与生图批之前逐字一致(不引入无关 token)
+    assert "```img" not in format_guide()
+    assert "```img" not in format_guide(img_enabled=False)
+
+    # 开了才有,且分流规则写清(烧钱闸:真实感→img,结构示意→mermaid/svg;每轮 1 张;不主动)
+    g = format_guide(img_enabled=True)
+    assert "```img" in g
+    assert "生图能力已启用" in g
+    assert "结构示意" in g and "mermaid" in g  # 明确分流,不再一律投奔 svg
+    assert "每轮最多 1 张" in g
+    assert "用户没要求就绝不输出" in g
+    assert IMG_GUIDE in g

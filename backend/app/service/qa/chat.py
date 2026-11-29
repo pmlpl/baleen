@@ -29,6 +29,7 @@ from app.repo.qa import KEEP_SESSIONS, QaRepo
 from app.service.llm import LLMClient, LLMError, estimate_tokens
 from app.service.llm.resolve import (
     resolve_agent_enabled,
+    resolve_img_config,
     resolve_llm_budgets,
     resolve_nickname,
     resolve_tavily_key,
@@ -86,6 +87,8 @@ class _ChatRound:
     nickname: str | None
     # 本轮输出 token 上限:设置页 llm_max_output_tokens 优先,没配按模型上限级兜底
     max_output_tokens: int
+    # 生图能力是否可用(设置页三项配齐):决定 system prompt 里有没有 ```img 分流条目
+    img_enabled: bool
 
 
 async def _create_session_and_trim(repo: QaRepo, title: str, *, owner_id: int) -> QaSession:
@@ -242,6 +245,8 @@ async def _prepare_chat_round(
     tavily_key = await resolve_tavily_key(session, owner_id)
     agent_enabled = await resolve_agent_enabled(session, owner_id)
     nickname = await resolve_nickname(session, owner_id)  # None = prompt 与现状字节一致
+    # 生图是否可用:三项配齐才 True;只影响 prompt 里有没有 ```img 分流条目
+    img_enabled = (await resolve_img_config(session, owner_id)) is not None
     messages, _build_meta = build_qa_messages(
         payload.question,
         kb_hits,
@@ -250,6 +255,7 @@ async def _prepare_chat_round(
         ref_notes=ref_notes,
         attachments=attachments,
         digest_summaries=digest_summaries,
+        img_enabled=img_enabled,
     )
     # 输出上限:设置页填了就用;没配走模型上限级兜底(131072,与 organizer 兜底同口径
     # ——max_tokens 是上限不是目标,给大不增计费;网关/模型侧自行 clamp。主人 2026-11-28
@@ -264,6 +270,7 @@ async def _prepare_chat_round(
         owner_id=owner_id,
         qa_session=qa_session,
         max_output_tokens=max_output_tokens,
+        img_enabled=img_enabled,
         window_msgs=window_msgs,
         digest_summaries=digest_summaries,
         history=history,
@@ -327,6 +334,7 @@ async def _answer_web_round(rnd: _ChatRound, web_results: list[dict[str, str]]) 
         attachments=rnd.attachments,
         digest_summaries=rnd.digest_summaries,
         images=rnd.user_images,
+        img_enabled=rnd.img_enabled,
     )
 
 
