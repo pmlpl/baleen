@@ -407,6 +407,279 @@ def check_view_script_limit() -> None:
         add(INFO, "视图行数", f"最高 {peak} 行，{note}")
 
 
+# --------------------------------------------- 11. 活文档 ↔ 代码 引用存活(2026-11-29)
+# 为什么加这条:原 check_links 只扫 5 份文档、且只问「文件在不在」。
+# 实测漏掉了真实漂移——note-format.md 附录说「§2 编号规则 → rewrite/outline.py
+# number_headings()」,而主链路早在 v21 就搬到 organizer.py 了;**文件还在,职责走了**。
+# 这一类(「文档指向的模块已退居二线」)是静态检查能抓到的最有价值的一类漂移。
+
+# 活文档 = 必须与代码保持一致的面板/契约;历史档案(delivery/ 交付块、proposal、
+# review-*.md、ADR 的历史决策记录)不在此列——它们记录的是「当时的事实」,
+# 改它等于篡改历史(与 check_links 的分寸一致)。
+LIVING_DOCS = [
+    "README.md",
+    "STATUS.md",
+    "NAVIGATION.md",
+    "AGENTS.md",
+    "HANDOFF.md",
+    "docs/api.md",
+    "docs/note-format.md",
+    "docs/glossary.md",
+    "docs/deployment-checklist.md",
+]
+
+# 代码索引范围(定向遍历,不 rglob 全仓——仓库里有 3 万个 node_modules 文件)
+_INDEX_DIRS = [
+    "backend/app",
+    "backend/scripts",
+    "backend/tests",
+    "backend/eval",
+    "frontend/src",
+    "scripts",
+]
+
+_DEF_RE = re.compile(
+    r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)"
+    r"|^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"
+    r"|^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)",
+    re.M,
+)
+
+
+def _symbol_index() -> dict[str, set[str]]:
+    """符号 → 定义所在文件集合。进程内缓存,一次构建多次复用。"""
+    cached = getattr(_symbol_index, "_cache", None)
+    if cached is not None:
+        return cached
+    idx: dict[str, set[str]] = {}
+    for d in _INDEX_DIRS:
+        base = ROOT / d
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*"):
+            if p.suffix not in (".py", ".ts", ".vue") or not p.is_file():
+                continue
+            rel = str(p.relative_to(ROOT)).replace("\\", "/")
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for m in _DEF_RE.finditer(text):
+                name = m.group(1) or m.group(2) or m.group(3)
+                idx.setdefault(name, set()).add(rel)
+    _symbol_index._cache = idx  # type: ignore[attr-defined]
+    return idx
+
+
+def _is_main_path(rel: str) -> bool:
+    """主链路 = 生产代码。只剩测试/脚本/离线回填引用 = 已退居二线。"""
+    return rel.startswith(("backend/app/", "frontend/src/"))
+
+
+# `file.py` 后面紧跟(同一分句内,允许 `::`/`的`/`里的`/` ` 等连接)的反引号符号,
+# 才算「文档断言该文件提供该符号」。
+# 窗口必须紧(2026-11-29 实测:放到 200 字符会把「同一行里顺带提到的另一个文件的符号」
+# 也算进来 → 6 条假阳)。分句边界 = 。；;、,和换行。
+_PAIR_RE = re.compile(r"`([A-Za-z0-9_\-./]+\.(?:py|ts|vue))`([^。；;、,\n]{0,40})")
+_SYM_RE = re.compile(r"`([A-Za-z_$][\w$]*)`")
+# 连接词白名单:文件名与符号之间只能出现这些(或 `::`/空格)
+_CONNECTORS = re.compile(r"^[\s的里中:：>`（）()\[\]*|·/、—-]*$")
+
+
+def _distinctive(sym: str) -> bool:
+    """只认特征名,避开 `app`/`mode`/`note`/`git` 这类普通英文词撞标识符的噪声。
+
+    门槛:含下划线且 ≥6 字符(action_log),或 camelCase 且 ≥8 字符(resolveImgConfig)。
+    """
+    if "_" in sym and len(sym) >= 6:
+        return True
+    return bool(re.search(r"[a-z][A-Z]", sym)) and len(sym) >= 8
+
+
+# 文档可以点名这些「有意不进 git」的产物(探针区 gitignore 设计如此,
+# 交付块/STATUS 里引用它们是指向「本机可跑的取证脚本」,不是断裂链接)
+UNTRACKED_OK_PREFIX = ("tmp/", "backend/tmp/")
+
+
+def _tracked_files() -> dict[str, str]:
+    """文件名 → 仓库相对路径(重名取字典序首个)。用 git ls-files 建,快且口径等于
+    「CI 里这份文档的引用能不能落地」。"""
+    cached = getattr(_tracked_files, "_cache", None)
+    if cached is not None:
+        return cached
+    files: dict[str, str] = {}
+    for line in git("ls-files").splitlines():
+        line = line.strip()
+        if line:
+            files.setdefault(Path(line).name, line.replace("\\", "/"))
+    _tracked_files._cache = files  # type: ignore[attr-defined]
+    return files
+
+
+def _resolve_ref(ref: str) -> tuple[Path | None, str]:
+    """把文档里的路径引用解析到真实文件。返回 (路径 or None, 仓库相对路径)。
+
+    文档常写短路径(`outline.py` 其实在 `backend/app/service/rewrite/`),
+    所以先按完整路径找,找不到再按 basename 兜底——但**兜底成功也要返回真实路径**,
+    因为调用方还要拿它做符号检查(2026-11-29 踩过:兜底后直接 continue,导致
+    「文件还在但职责搬走了」这类漂移全部漏检)。
+    """
+    direct = ROOT / ref
+    if direct.is_file():
+        return direct, ref
+    hit = _tracked_files().get(Path(ref).name)
+    if hit:
+        return ROOT / hit, hit
+    return None, ref
+
+
+def check_doc_code_refs() -> None:
+    """活文档里点名的代码文件/符号必须真的还存在、且还在文档说的那个文件里。"""
+    if not LIVING_DOCS:
+        return
+    missing_doc = [rel for rel in LIVING_DOCS if not (ROOT / rel).exists()]
+    if missing_doc:
+        add(ERROR, "文档引用", "活文档清单里的文件不存在：" + "、".join(missing_doc))
+        return
+
+    symbols = _symbol_index()
+    broken_file: list[str] = []
+    moved: list[str] = []
+    for rel in LIVING_DOCS:
+        text = read(rel)
+        for m in _PAIR_RE.finditer(text):
+            ref, gap = m.group(1), m.group(2)
+            if ref.startswith(("http", "..")) or "{" in ref:
+                continue
+            if ref.startswith(UNTRACKED_OK_PREFIX):
+                continue  # 有意不进 git 的探针区产物
+            target, resolved = _resolve_ref(ref)
+            if target is None:
+                broken_file.append(f"{rel} → {ref}")
+                continue
+            # 文件在 → 再查它是否真的提供文档点名的那几个符号
+            try:
+                src = target.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for sm in _SYM_RE.finditer(gap):
+                if not _CONNECTORS.match(gap[: sm.start()]):
+                    continue  # 文件名与符号之间夹了别的实词 = 不是同一断言,跳过
+                sym = sm.group(1)
+                if not _distinctive(sym) or sym in src:
+                    continue
+                homes = symbols.get(sym)
+                if not homes:
+                    continue  # 全仓无定义:可能是外部库/enum 值,不管
+                main_homes = sorted(h for h in homes if _is_main_path(h))
+                where = "、".join(main_homes) if main_homes else "、".join(sorted(homes))
+                kind = "已迁至主链路" if main_homes else "仅剩离线/测试引用"
+                moved.append(f"{rel} 称 `{ref}` 有 `{sym}`（{kind}：{where}）")
+
+    if broken_file:
+        add(ERROR, "文档引用", "活文档引用了不存在的文件：" + "；".join(broken_file[:6]))
+    if moved:
+        add(
+            WARN,
+            "文档引用",
+            f"{len(moved)} 处「文件还在但职责搬走了」（文档描述可能过时）："
+            + "；".join(moved[:5])
+            + (" 等" if len(moved) > 5 else ""),
+        )
+    if not broken_file and not moved:
+        add(INFO, "文档引用", f"{len(LIVING_DOCS)} 份活文档的文件/符号引用全部存活")
+
+
+# ------------------------------------- 12. 围栏类型:prompt 教的和契约写的一致吗
+_FENCE_RE = re.compile(r"```([a-z][a-z0-9]*)")
+# 这些是通用的语言围栏,不算「产品特性围栏」,不参与比对
+_PLAIN_LANGS = {
+    "python", "javascript", "typescript", "bash", "shell", "sql", "json", "yaml",
+    "html", "css", "js", "ts", "text", "log", "diff", "xml", "ini", "toml", "sh",
+    "java", "go", "rust", "c", "cpp", "php", "ruby", "markdown", "md", "csv",
+}
+
+
+def check_fence_drift() -> None:
+    """prompt 教模型用的产品特性围栏,必须都在笔记契约 note-format.md 里登记。
+
+    反方向的漂移(契约写了但 prompt 不提)只会让特性少用,不误导,故不报。
+    """
+    blocked = read("docs/note-format.md")
+    if not blocked:
+        return
+    declared = set(_FENCE_RE.findall(blocked)) - _PLAIN_LANGS
+
+    taught: set[str] = set()
+    for rel in ("backend/app/service/qa/answerer.py", "backend/app/service/qa/summarizer.py"):
+        taught |= set(_FENCE_RE.findall(read(rel))) - _PLAIN_LANGS
+
+    missing = sorted(taught - declared)
+    if missing:
+        langs = "、".join(f"```{x}" for x in missing)
+        add(
+            WARN,
+            "围栏一致性",
+            f"prompt 教模型用 {langs}，但 docs/note-format.md §3 未登记（契约落后于实现）",
+        )
+    else:
+        add(INFO, "围栏一致性", f"prompt 提到的 {len(taught)} 类围栏契约均已登记")
+
+
+# --------------------------------- 13. 活文档对码台账:机器抓不到的靠人定期对
+# 为什么需要这条:像「note-format.md §7 描述了一道根本不存在的格式校验环节」
+# 这种**凭空断言**,机器判不了——没有可机械比对的对象。唯一治本是给人定复审周期,
+# 把「上次人工通读对码是哪天」记成数据,超期就提醒,而不是指望谁记得。
+
+def _review_ledger() -> dict[str, str]:
+    """从 AGENTS.md 的对码台账表读 {文档: 上次对码日期}。"""
+    text = read("AGENTS.md")
+    marker = "活文档对码台账"
+    if marker not in text:
+        return {}
+    section = text[text.index(marker) :]
+    ledger: dict[str, str] = {}
+    for line in section.splitlines():
+        m = re.match(r"\|\s*`?([\w./\-]+\.md)`?\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|", line)
+        if m:
+            ledger[m.group(1)] = m.group(2)
+    return ledger
+
+
+def check_doc_review_ledger(days: int = 90) -> None:
+    """活文档超期未人工对码 → WARN。台账本身缺项 → WARN。"""
+    ledger = _review_ledger()
+    if not ledger:
+        add(
+            WARN,
+            "对码台账",
+            "AGENTS.md 缺「活文档对码台账」表——机器抓不到的语义漂移没有兜底",
+        )
+        return
+
+    import datetime as _dt
+
+    today = _dt.date.today()
+    unregistered = [d for d in LIVING_DOCS if d not in ledger]
+    stale: list[str] = []
+    for doc, day in ledger.items():
+        try:
+            when = _dt.date.fromisoformat(day)
+        except ValueError:
+            stale.append(f"{doc} 日期格式错({day})")
+            continue
+        age = (today - when).days
+        if age > days:
+            stale.append(f"{doc} 已 {age} 天未对码")
+
+    if unregistered:
+        add(WARN, "对码台账", f"未登记对码日期：{'、'.join(unregistered)}")
+    if stale:
+        add(WARN, "对码台账", f"超期 {days} 天：{'；'.join(stale)}")
+    if not unregistered and not stale:
+        add(INFO, "对码台账", f"{len(ledger)} 份活文档均在 {days} 天对码周期内")
+
+
 def main() -> int:
     quiet = "--quiet" in sys.argv
     for fn in (
@@ -420,6 +693,9 @@ def main() -> int:
         check_links,
         check_no_dead_docs,
         check_view_script_limit,
+        check_doc_code_refs,
+        check_fence_drift,
+        check_doc_review_ledger,
     ):
         try:
             fn()

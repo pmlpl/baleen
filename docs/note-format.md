@@ -60,12 +60,15 @@
 | 标题 `heading` | 见 §2 | 【硬】§2 全部 |
 | 代码块 `codeBlock` | ` ```lang ` | 【硬】必须带 `language`；上下文注释（`# 文件:xxx > 函数:yyy`）由切块器自动加，人不用写 |
 | 表格 `table` | markdown 表格，**首行表头** | 【硬】必须有表头行（切块会重复表头，没表头行脱离上下文无意义）|
-| 图片 `image` | `![alt](...)` | 【硬】必须有 `alt`；【软】紧跟一段说明文字 |
+| 图片 `image` | `![alt](...)` | 【硬】必须有 `alt`；【软】紧跟一段说明文字。**src 三种形态**：`/api/media/{64hex}`（内容寻址，导入/生图产物）、`baleen-image:N`（编辑往返伪 scheme，指回 doc 第 N 张图）、外链（解析不了则**退回 alt 文本**并记 warning，不丢正文）|
 | 列表 `bulletList`/`orderedList` | `- ` / `1. ` | 无 |
 | 引用 `blockquote` | `> ` | 无 |
 | 分割线 `horizontalRule` | `---` | 【软】前后留文字锚点 |
 | mermaid / svg | ` ```mermaid ` / ` ```svg ` | 【软】前后留文字锚点（图脱离上下文，检索命中也看不懂）|
+| mindmap 思维导图 | ` ```mindmap ` | 【软】围栏内写**普通 Markdown 嵌套列表**（不写 `graph`/`mindmap` 关键字，别用 mermaid 缩进语法）；渲染端全展开、高度按内容自适应 |
 | demo 交互演示 | ` ```demo ` | 【硬】完整自包含 HTML 文档（零外部资源，禁 CDN/网络请求）；沙箱 iframe 渲染（脚本可跑、网络全禁、高≤450px）；整理链必须整块原样保留（summarizer/organizer 已点名），改一行就报废 |
+| html 完整文档 | ` ```html ` | 【软】**完整文档型**（`<!DOCTYPE`/`<html>` + script/canvas/svg）被前端自动提升为沙箱（与 demo 同配方）；普通片段照常当代码块展示 |
+| img 生成图片 | ` ```img ` | 【软】围栏内只写一行生图提示词（主体+风格+构图）。**仅当用户配齐生图三件套（base_url/key/model）时 prompt 才教这个围栏**，未配则模型不知道有此能力；每轮最多 1 张（按张计费）；结构示意/流程图仍走 mermaid/svg |
 
 ---
 

@@ -1,0 +1,287 @@
+"""doc_lint 新增三条漂移闸的自证测试(2026-11-29 全方位扫描批)。
+
+**为什么要测闸本身**：一条从不报红的检查等于不存在。本文件用「注入假漂移 →
+断言必须报红」的方式给每条闸通电；再补「干净状态 → 必须报绿」防假阳。
+
+配套的真闸在 ``scripts/doc_lint.py``:
+- ``check_doc_code_refs``  : 活文档点名的文件/符号是否还存活、还在原处
+- ``check_fence_drift``    : prompt 教的产品围栏是否都在 note-format.md 登记
+- ``check_doc_review_ledger``: 活文档对码台账是否齐全、是否超期
+
+跑法(与 doc_lint 同口径,从仓库根):
+    uv run --project backend python -m pytest scripts/test_doc_lint_checks.py -q
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_lint():
+    """按路径载入 doc_lint(它不是包,是脚本),每次拿一份干净的 results 列表。"""
+    spec = importlib.util.spec_from_file_location(
+        "doc_lint_under_test", ROOT / "scripts" / "doc_lint.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.results.clear()
+    # 每个用例都必须重建索引(monkeypatch 改了文件内容)
+    for fn in (mod._symbol_index, mod._tracked_files):
+        if hasattr(fn, "_cache"):
+            delattr(fn, "_cache")
+    return mod
+
+
+def _levels(mod, check: str) -> list[str]:
+    return [lvl for lvl, name, _ in mod.results if name == check]
+
+
+def _msg(mod, check: str) -> str:
+    return " ".join(m for _, name, m in mod.results if name == check)
+
+
+# ---------------------------------------------------------------- 闸① 围栏一致性
+
+
+def test_fence_drift_green_on_current_repo():
+    mod = _load_lint()
+    mod.check_fence_drift()
+    assert _levels(mod, "围栏一致性") == ["INFO"], _msg(mod, "围栏一致性")
+
+
+def test_fence_drift_red_when_contract_drops_a_fence(monkeypatch):
+    """把 note-format.md 里 mindmap 那行删掉 → 必须 WARN「契约落后于实现」。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/note-format.md":
+            return "\n".join(line for line in text.splitlines() if "mindmap" not in line)
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_fence_drift()
+    assert "WARN" in _levels(mod, "围栏一致性")
+    assert "mindmap" in _msg(mod, "围栏一致性")
+
+
+def test_fence_drift_ignores_plain_languages():
+    """普通语言围栏(python/bash/json…)不算产品特性,不该被要求登记。"""
+    mod = _load_lint()
+    for lang in ("python", "bash", "json", "sql", "html"):
+        assert lang in mod._PLAIN_LANGS
+
+
+# ---------------------------------------------------------------- 闸② 文档引用存活
+
+
+def test_doc_refs_green_on_current_repo():
+    mod = _load_lint()
+    mod.check_doc_code_refs()
+    assert _levels(mod, "文档引用") == ["INFO"], _msg(mod, "文档引用")
+
+
+def test_doc_refs_red_when_doc_cites_missing_file(monkeypatch):
+    """文档点名一个 git 里不存在的文件 → ERROR。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text + "\n\n详见 `app/service/nonexistent_module.py`。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "ERROR" in _levels(mod, "文档引用")
+    assert "nonexistent_module.py" in _msg(mod, "文档引用")
+
+
+def test_doc_refs_detects_moved_responsibility(monkeypatch):
+    """核心用例:文件还在、但文档点名的符号已经搬到别的模块 → WARN。
+
+    这正是 note-format.md 附录『§2 编号规则 → rewrite/outline.py number_headings()』
+    那类漂移;2026-11-29 之前 doc_lint 完全看不见它(只查文件存在)。
+    """
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            # renumber_headings_in_blocks 实际定义在 organizer.py,不在 outline.py
+            return (
+                text
+                + "\n\n`app/service/rewrite/outline.py` 里的 "
+                + "`renumber_headings_in_blocks` 负责编号。\n"
+            )
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "WARN" in _levels(mod, "文档引用")
+    msg = _msg(mod, "文档引用")
+    assert "renumber_headings_in_blocks" in msg
+    assert "organizer.py" in msg, f"诊断必须指出真实位置:{msg}"
+
+
+def test_doc_refs_not_fooled_by_basename_fallback(monkeypatch):
+    """回归(2026-11-29 真踩):文档写短路径时,兜底解析到真实文件后
+    **不能跳过符号检查**——否则短路径写法成了逃避检查的后门。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            # 短路径 + 错误归属:组织者里的函数被写成属于 outline.py
+            return text + "\n\n`outline.py` 的 `renumber_headings_in_blocks` 负责编号。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "WARN" in _levels(mod, "文档引用"), "短路径兜底后必须继续做符号检查"
+
+
+def test_doc_refs_ignores_adjacent_unrelated_symbols(monkeypatch):
+    """回归:同一句里顺带提到的别的模块符号,不该被算成「本文件提供它」。
+    窗口放到 200 字符时曾误报 6 条。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text + "\n\n`service/img/cover.py` 提供封面; 另外 `_finish` 在 pipeline 里。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    # cover.py 确实有 generate_cover_for_note;`_finish` 属于另一个分句 → 不该报
+    assert "ERROR" not in _levels(mod, "文档引用")
+    assert "_finish" not in _msg(mod, "文档引用")
+
+
+def test_doc_refs_allows_untracked_probe_dir(monkeypatch):
+    """backend/tmp/ 是 gitignore 的探针区,文档引用它是指向本机脚本,不算断裂。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text + "\n\n巡检跑 `tmp/probe_patrol.py`。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "ERROR" not in _levels(mod, "文档引用")
+
+
+# ---------------------------------------------------------------- 闸③ 对码台账
+
+
+def test_review_ledger_green_on_current_repo():
+    mod = _load_lint()
+    mod.check_doc_review_ledger()
+    assert _levels(mod, "对码台账") == ["INFO"], _msg(mod, "对码台账")
+
+
+def test_review_ledger_red_when_table_missing(monkeypatch):
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "AGENTS.md":
+            return text.replace("活文档对码台账", "被删掉的标题")
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_review_ledger()
+    assert "WARN" in _levels(mod, "对码台账")
+
+
+def test_review_ledger_red_when_doc_unregistered(monkeypatch):
+    """台账漏登记一份活文档 → WARN(否则那份文档永远不受提醒)。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "AGENTS.md":
+            return "\n".join(line for line in text.splitlines() if "`docs/glossary.md`" not in line)
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_review_ledger()
+    assert "WARN" in _levels(mod, "对码台账")
+    assert "glossary" in _msg(mod, "对码台账")
+
+
+def test_review_ledger_red_when_stale(monkeypatch):
+    """登记日期超过周期 → WARN。"""
+    import datetime as _dt
+
+    mod = _load_lint()
+    real = mod.read
+    long_ago = (_dt.date.today() - _dt.timedelta(days=400)).isoformat()
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "AGENTS.md":
+            import re
+
+            return re.sub(
+                r"(活文档对码台账[\s\S]*?)\d{4}-\d{2}-\d{2}", r"\g<1>" + long_ago, text, count=1
+            )
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_review_ledger()
+    assert "WARN" in _levels(mod, "对码台账")
+    assert "超期" in _msg(mod, "对码台账")
+
+
+# ---------------------------------------------------------------- 索引性能护栏
+
+
+def test_symbol_index_is_fast_and_bounded():
+    """索引必须只扫定向目录。全仓 rglob 会遍历 3 万 node_modules 文件(实测 >120s 超时)。"""
+    import time
+
+    mod = _load_lint()
+    t0 = time.perf_counter()
+    idx = mod._symbol_index()
+    elapsed = time.perf_counter() - t0
+    assert idx, "索引不能为空"
+    assert elapsed < 30, f"索引太慢({elapsed:.1f}s)——是不是又 rglob 全仓了?"
+    # 抽查:主链路的已知符号必须在索引里
+    assert "renumber_headings_in_blocks" in idx
+    assert any(p.startswith("backend/app/") for p in idx["renumber_headings_in_blocks"])
+
+
+@pytest.mark.parametrize(
+    "sym,expected",
+    [
+        ("renumber_headings_in_blocks", True),  # 蛇形 + 长
+        ("generate_cover_for_note", True),
+        ("resolveImgConfig", True),  # camelCase + 长
+        ("app", False),  # 普通词,撞标识符的是噪声
+        ("mode", False),
+        ("git", False),
+        ("note", False),
+    ],
+)
+def test_distinctive_symbol_gate(sym, expected):
+    """特征名门槛:挡住 2026-11-29 首版扫描器里 `app`/`mode`/`git` 那类噪声。"""
+    mod = _load_lint()
+    assert mod._distinctive(sym) is expected

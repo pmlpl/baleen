@@ -36,6 +36,22 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
+# doc_lint 三条新闸（文档引用存活 / 围栏一致性 / 对码台账）的自证测试。
+# 闸自己不测 = 装了根没通电的线；2026-11-29 实测抓到「短路径兜底跳过符号检查」
+# 这个真 bug（整类漂移漏检），所以把它钉进提交门。
+if command -v uv >/dev/null 2>&1 && [ -f scripts/test_doc_lint_checks.py ]; then
+    (cd backend && uv run python -m pytest ../scripts/test_doc_lint_checks.py -q --no-header -p no:cacheprovider)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo ""
+        echo "────────────────────────────────────────────────"
+        echo "提交被拦：doc_lint 闸的自证测试失败（闸可能已失效）。"
+        echo "修完再提交；确认无害可绕过：git commit --no-verify"
+        echo "────────────────────────────────────────────────"
+        exit 1
+    fi
+fi
+
 # ruff（2026-11-27 第五道门的本地版：与 CI 同口径，提交时就拦，别等推上去才红）
 if command -v uv >/dev/null 2>&1; then
     (cd backend && uv run ruff check app tests && uv run ruff format --check app tests)
