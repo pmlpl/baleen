@@ -36,7 +36,7 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# doc_lint 三条新闸（文档引用存活 / 围栏一致性 / 对码台账）的自证测试。
+# doc_lint 四条新闸（文档引用存活 / 围栏一致性 / 对码台账 / 改动耦合）的自证测试。
 # 闸自己不测 = 装了根没通电的线；2026-11-29 实测抓到「短路径兜底跳过符号检查」
 # 这个真 bug（整类漂移漏检），所以把它钉进提交门。
 if command -v uv >/dev/null 2>&1 && [ -f scripts/test_doc_lint_checks.py ]; then

@@ -632,9 +632,14 @@ def check_fence_drift() -> None:
 # 把「上次人工通读对码是哪天」记成数据,超期就提醒,而不是指望谁记得。
 
 def _review_ledger() -> dict[str, str]:
-    """从 AGENTS.md 的对码台账表读 {文档: 上次对码日期}。"""
+    """从 AGENTS.md 的对码台账表读 {文档: 上次对码日期}。
+
+    定位方式:找到「活文档对码」小节(标题可能带副标题),在其中找日期表格行。
+    2026-11-29 教训:原来硬匹配「活文档对码台账」整串,小节改名后静默失效 →
+    改为匹配稳定的前缀「活文档对码」。
+    """
     text = read("AGENTS.md")
-    marker = "活文档对码台账"
+    marker = "活文档对码"
     if marker not in text:
         return {}
     section = text[text.index(marker) :]
@@ -647,7 +652,7 @@ def _review_ledger() -> dict[str, str]:
 
 
 def check_doc_review_ledger(days: int = 90) -> None:
-    """活文档超期未人工对码 → WARN。台账本身缺项 → WARN。"""
+    """活文档超期未对码 → WARN。台账本身缺项 → WARN。"""
     ledger = _review_ledger()
     if not ledger:
         add(
@@ -680,6 +685,120 @@ def check_doc_review_ledger(days: int = 90) -> None:
         add(INFO, "对码台账", f"{len(ledger)} 份活文档均在 {days} 天对码周期内")
 
 
+# ------------------------- 14. 改动耦合:你动了 X,哪些文档在描述 X?(2026-11-29)
+# 为什么加这条:§9.5 台账是「按日期」兜底,等于「90 天内没人碰过这文档才提醒」——
+# 太晚。真正的触发条件应该是「你刚改了它描述的东西」:此刻我脑子里正好有上下文,
+# 顺手对一遍成本最低;等三个月后早就忘了为什么这么写。
+#
+# 语义判断仍由 AI 做(机器判不了「文档说的行为对不对」),但**机器负责把我领到
+# 该看的那份文档面前** —— 把「记得去检查」变成「不做就报出来」。
+
+# 只对「描述行为/契约」的文档做耦合提醒。STATUS 与 HANDOFF 不进:它们大量引用代码
+# 是为了记历史交付(STATH 的批次行),每批都必然触发 = 噪声淹掉信号。
+COUPLED_DOCS = [
+    "docs/note-format.md",
+    "docs/api.md",
+    "docs/glossary.md",
+    "README.md",
+    "NAVIGATION.md",
+]
+
+_FILE_REF_ONLY_RE = re.compile(r"`([A-Za-z0-9_\-./]+\.(?:py|ts|vue))`")
+
+
+def _doc_file_map() -> dict[str, set[str]]:
+    """文档 → 它引用到的仓库文件(相对路径,已解析短路径)。"""
+    cached = getattr(_doc_file_map, "_cache", None)
+    if cached is not None:
+        return cached
+    mapping: dict[str, set[str]] = {}
+    for rel in COUPLED_DOCS:
+        if not (ROOT / rel).exists():
+            continue
+        refs: set[str] = set()
+        for m in _FILE_REF_ONLY_RE.finditer(read(rel)):
+            ref = m.group(1)
+            if ref.startswith(("http", "..", "tmp/", "backend/tmp/")):
+                continue
+            _target, resolved = _resolve_ref(ref)
+            if resolved:
+                refs.add(resolved)
+        mapping[rel] = refs
+    _doc_file_map._cache = mapping  # type: ignore[attr-defined]
+    return mapping
+
+
+def _changed_files() -> list[str]:
+    """本次改动涉及的代码文件。
+
+    两路合取,覆盖两个时机:
+    - 工作区/暂存区改动 → pre-commit 时能提醒
+    - 已提交但未推的提交 → 推之前还能补救(等 CI 才发现就晚了)
+    """
+    changed: set[str] = set()
+
+    # porcelain 每行形如 " M path" / "?? path",前 2 字符是状态码,文件名从第 4 字符起
+    for line in git("status", "--porcelain").splitlines():
+        if len(line) > 3:
+            path = line[3:].strip().replace("\\", "/")
+            # 重命名显示为 "old -> new",取 new
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip()
+            if path:
+                changed.add(path)
+
+    for line in git("diff", "--name-only", "origin/master...HEAD").splitlines():
+        line = line.strip().replace("\\", "/")
+        if line:
+            changed.add(line)
+
+    return sorted(f for f in changed if f.endswith((".py", ".ts", ".vue")))
+
+
+def check_doc_change_coupling() -> None:
+    """改了代码文件,而某份契约文档正引用着它 → 提醒我此刻复核那份文档。
+
+    **怎么消掉这条 WARN**:按 §9.5 逐条核对完并把台账日期更新到今天,它就自动消失。
+    这就是设计意图——WARN 不是「要关掉的警报」,而是「你还没登记对码」的状态显示。
+    """
+    mapping = _doc_file_map()
+    changed = _changed_files()
+    if not changed:
+        add(INFO, "改动耦合", "本次无代码改动,无需复核契约文档")
+        return
+
+    import datetime as _dt
+
+    ledger = _review_ledger()
+    today = _dt.date.today().isoformat()
+
+    hits: list[str] = []
+    pending: list[str] = []
+    for doc, refs in mapping.items():
+        touched = sorted(refs & set(changed))
+        if not touched:
+            continue
+        hits.append(f"{doc}（引用了 {', '.join(touched)}）")
+        # 台账日期 != 今天 → 这份文档还没对码
+        if ledger.get(doc) != today:
+            pending.append(doc)
+
+    if not hits:
+        add(INFO, "改动耦合", f"本次改的 {len(changed)} 个代码文件未被契约文档引用")
+        return
+    if not pending:
+        add(INFO, "改动耦合", f"改动涉及的 {len(hits)} 份文档今日均已对码")
+        return
+
+    add(
+        WARN,
+        "改动耦合",
+        f"你改了这些文件,以下契约文档描述着它们且**今日未对码**：{'；'.join(hits)}。"
+        "→ 按 AGENTS §9.5 逐条核对文档里的行为断言（找不到实现落点就改文档），"
+        f"然后把台账里这些文档的日期更新为 {today}，本条即消失",
+    )
+
+
 def main() -> int:
     quiet = "--quiet" in sys.argv
     for fn in (
@@ -696,6 +815,7 @@ def main() -> int:
         check_doc_code_refs,
         check_fence_drift,
         check_doc_review_ledger,
+        check_doc_change_coupling,
     ):
         try:
             fn()

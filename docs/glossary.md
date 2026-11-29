@@ -11,8 +11,8 @@
 | **G0** | 解析层：文件（md/html/pdf/docx/csv/图片/视频…）→ 标准块结构 `parse/` |
 | **G1 价值闸** | 启发式预筛「这文件有没有资格当笔记」：空壳/测试文件/壁纸截图直接拒 → `gate/g1.py` |
 | **G2** | 「这条内容归不归属本库」的判断位（历史：LLM 判官 → v21 起改 organizer 编辑，ADR 0008） |
-| **organizer** | LLM 读笔记契约（charter + note-format）重写 md：补标题/去噪/组织结构 → `rewrite/organizer.py` |
-| **charter（章程）** | 用户个人的知识库契约：问卷答案 → LLM 生成 → 存 `app_settings.charter`，导入整理时注入；v40 起问卷只问事实（昵称/年龄段/性别/学历/状态/为什么用），偏好由 LLM 推导 → `api.md` §8 |
+| **organizer** | LLM 读笔记契约（`note-format.md`）重写 md：补标题/去噪/组织结构 → `rewrite/organizer.py`。⚠️ **不读 charter**——charter 在 v21 就移出导入流水线（现仅问卷/画像用）；「organizer 读 charter」是过时说法（2026-11-29 对码实测 `organizer.py` 里 charter 引用数=0） |
+| **charter（章程）** | 用户个人的知识库契约：问卷答案 → LLM 生成 → 存 `app_settings.charter`；v40 起问卷只问事实（昵称/年龄段/性别/学历/状态/为什么用），偏好由 LLM 推导 → `api.md` §8。**⚠️ v21 起不在导入整理链路上**（organizer 不读它），仅问卷/画像页使用 |
 | **父块 / 子块** | 切块两级：检索用**子块**（向量细粒度），回答喂**父块**（上下文完整）——即 small-to-big，ADR 0004 |
 | **去重（dedupe）** | 同 `(owner_id, sha256)` 的导入直接复用旧结果；视频删后重导走三分类判据（有 active=真去重 / 只剩 archived=重跑 / 全无=复用旧结论） |
 | **parse_status** | source 的解析状态机：pending → ok / error / g2_skipped 等（CHECK 约束是真源） |
@@ -45,7 +45,7 @@
 | **画像页** | 章程页扩成的个人页（api.md v41+）：左栏五项事实可原地编辑，右栏八块真实统计（互斥三分口径）+ 主题打标写 `notes.tags`；「我答过的问题」清单带真实 total → `api.md` 画像节 |
 | **笔记封面** | `notes.cover_key`（迁移 0023，封面批 2026-11-29）：AI 生成的竖版封面图 media key（国风水墨 1024x1536，主人拍板画风），笔记创建后管线钩子自动生成（三条创建路全收口于唯一创建点，挂 _finish 后 best-effort 失败绝不影响导入；sha 去重不重触发）；LLM 出「画什么」降级=标题本身；存量回填 scripts/backfill_covers.py（幂等可续跑）；null=未生成，书架降级 CSS 假封面 |
 | **基线** | 全量 pytest 通过数（当前 **775 passed +1 xfailed**）：唯一真源是 STATUS 里 `基线 **N passed**` 加粗声明；动了测试必须同步升它和 CI 的 grep 行——只增不降 |
-| **doc_lint** | `scripts/doc_lint.py`：文档一致性护栏（端点数/基线声明/链接/台账同步…），pre-commit 拦 ERROR；⚠️ 它只对账声明之间的一致性，不验真实数——协调方终验要独立复跑 |
+| **doc_lint** | `scripts/doc_lint.py`：文档一致性护栏，**14 项检查**（契约版本/测试基线/端点数量/日志覆盖/交付块覆盖/速览新鲜度/文档链接/台账统计/清理残留/视图行数 + **防漂移四闸**：文档引用存活・围栏一致性・对码台账・改动耦合），pre-commit 拦 ERROR；⚠️ 它只对账**可机械判定**的一致性，判不了「文档描述了一句根本不存在的话」——那类靠 §9.5 对码台账 + 交付前 AI 逐条核对 |
 | **交付块** | 每批工作的正式记录（产物表/怎么验的/已知限制），归 `backend/delivery/<月>.md` / `frontend/DELIVERY.md`，格式见 HANDOFF §4——没写交付块的交付不算交付 |
 | **ADR** | 架构决策记录 `docs/adr/00XX-*.md`：为什么这么定 + 不这么定的理由，答辩素材 |
 | **台账 / 挂账** | 台账=持续登记的结构化记录（缺陷台账 `eval/analysis/defects_ledger.*`）；挂账=已识别未拍板的待办（列 STATUS 未决/日志悬着节） |

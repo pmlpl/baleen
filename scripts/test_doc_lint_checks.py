@@ -202,7 +202,7 @@ def test_review_ledger_red_when_table_missing(monkeypatch):
     def fake_read(rel: str) -> str:
         text = real(rel)
         if rel == "AGENTS.md":
-            return text.replace("活文档对码台账", "被删掉的标题")
+            return text.replace("活文档对码", "被删掉的标题")
         return text
 
     monkeypatch.setattr(mod, "read", fake_read)
@@ -241,7 +241,7 @@ def test_review_ledger_red_when_stale(monkeypatch):
             import re
 
             return re.sub(
-                r"(活文档对码台账[\s\S]*?)\d{4}-\d{2}-\d{2}", r"\g<1>" + long_ago, text, count=1
+                r"(活文档对码[\s\S]*?)\d{4}-\d{2}-\d{2}", r"\g<1>" + long_ago, text, count=1
             )
         return text
 
@@ -285,3 +285,71 @@ def test_distinctive_symbol_gate(sym, expected):
     """特征名门槛:挡住 2026-11-29 首版扫描器里 `app`/`mode`/`git` 那类噪声。"""
     mod = _load_lint()
     assert mod._distinctive(sym) is expected
+
+
+# ---------------------------------------------------------------- 闸④ 改动耦合
+
+
+def test_change_coupling_green_when_nothing_changed(monkeypatch):
+    """无代码改动 → INFO,不打扰。"""
+    mod = _load_lint()
+    monkeypatch.setattr(mod, "_changed_files", lambda: [])
+    mod.check_doc_change_coupling()
+    assert _levels(mod, "改动耦合") == ["INFO"], _msg(mod, "改动耦合")
+
+
+def test_change_coupling_warns_when_touching_referenced_file(monkeypatch):
+    """改了被契约文档引用的文件、且那份文档今日未对码 → WARN 并点名。
+
+    这是「AI 每次交付前必然看到该复核哪份文档」的机制:语义判断仍归 AI,
+    但机器负责把人领到该看的那份文档面前。
+
+    ⚠️ 必须把台账日期伪造成「非今天」:WARN 的判据是「改了被引用文件 **且** 该文档
+    今日未对码」。若库里刚更新过日期,这条本应转 INFO(已完成对码)——
+    这正是设计意图,不是 bug。测试用假台账隔离掉真实日期。
+    """
+    mod = _load_lint()
+    monkeypatch.setattr(
+        mod, "_changed_files", lambda: ["backend/app/service/rewrite/organizer.py"]
+    )
+    monkeypatch.setattr(
+        mod, "_review_ledger", lambda: {"docs/glossary.md": "2020-01-01"}
+    )
+    mod.check_doc_change_coupling()
+    assert "WARN" in _levels(mod, "改动耦合")
+    msg = _msg(mod, "改动耦合")
+    assert "glossary.md" in msg, msg
+
+
+def test_change_coupling_silent_for_unreferenced_file(monkeypatch):
+    """改了一个没被任何契约文档引用的文件 → INFO(不制造噪声)。"""
+    mod = _load_lint()
+    monkeypatch.setattr(mod, "_changed_files", lambda: ["backend/app/service/img/nobody_cites_me.py"])
+    mod.check_doc_change_coupling()
+    assert _levels(mod, "改动耦合") == ["INFO"]
+
+
+def test_change_coupling_excludes_status_and_handoff():
+    """STATUS/HANDOFF 不在耦合表里——它们大量引用代码是为记历史交付,
+    每批必然触发,进表等于把信号淹掉。"""
+    mod = _load_lint()
+    assert "STATUS.md" not in mod.COUPLED_DOCS
+    assert "HANDOFF.md" not in mod.COUPLED_DOCS
+
+
+def test_change_coupling_goes_green_after_reviewing_today(monkeypatch):
+    """对码完当天 → INFO(不是把警报关掉,是「已登记对码」的状态显示)。
+
+    闭环语义:WARN 出现 → 逐条核对文档 → 台账日期改成今天 → WARN 自动消失。
+    """
+    import datetime as _dt
+
+    mod = _load_lint()
+    today = _dt.date.today().isoformat()
+    monkeypatch.setattr(
+        mod, "_changed_files", lambda: ["backend/app/service/rewrite/organizer.py"]
+    )
+    # 台账里所有被引用的文档都标成今天已对码
+    monkeypatch.setattr(mod, "_review_ledger", lambda: dict.fromkeys(mod.COUPLED_DOCS, today))
+    mod.check_doc_change_coupling()
+    assert _levels(mod, "改动耦合") == ["INFO"], _msg(mod, "改动耦合")
