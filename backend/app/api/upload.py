@@ -31,7 +31,6 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
-    Request,
     Response,
     UploadFile,
 )
@@ -39,7 +38,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentOwnerDep, get_session
+from app.api.deps import CurrentOwnerDep, body_size_guard, get_session
 from app.models import Note
 from app.repo import Repos
 from app.service.parse.router import IMAGE_EXTS, PARSERS, UNSUPPORTED_MESSAGES
@@ -47,6 +46,8 @@ from app.worker import STAGING_ROOT, enqueue_import, enqueue_video_extract
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 BODY_LIMIT_BYTES = 55 * 1024 * 1024
+# 请求体上限先挡一轮:实现收编在 deps.body_size_guard;lambda 每请求现读常量(测试 monkeypatch 可达)
+guard_body_size = body_size_guard(lambda: BODY_LIMIT_BYTES)
 READ_CHUNK = 1024 * 1024
 ALLOWED_EXTS = set(PARSERS) | set(IMAGE_EXTS) | set(UNSUPPORTED_MESSAGES)
 # md 里引用的本地图片随主文件一起上传(v16):一次最多带这么多附件
@@ -262,16 +263,6 @@ class SourceStatus(BaseModel):
     review_runs: list[ReviewRunOut]
 
 
-async def guard_body_size(request: Request) -> None:
-    """请求体上限先挡一轮:依赖只声明 Request,会在解析 multipart 之前执行。"""
-    raw = request.headers.get("content-length", "")
-    if raw.isdigit() and int(raw) > BODY_LIMIT_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"请求体超过上限:{BODY_LIMIT_BYTES // (1024 * 1024)} MB",
-        )
-
-
 @router.post("/sources", response_model=UploadResponse)
 async def upload_source(
     _: Annotated[None, Depends(guard_body_size)],
@@ -347,7 +338,10 @@ async def upload_source(
         await file.close()
 
     sha = digest.hexdigest()
-    blob = _store_blob(staging.read_bytes(), sha)  # 内容寻址只有这一个实现(pipeline 私有函数)
+    # 大文件整读与落盘都进线程:几十 MB 的 read_bytes/write_bytes 会卡事件循环
+    data = await asyncio.to_thread(staging.read_bytes)
+    # 内容寻址只有这一个实现(pipeline 私有函数)
+    blob = await asyncio.to_thread(_store_blob, data, sha)
 
     repos = Repos(session, owner_id=owner_id)
     source, source_created = await repos.sources.create_or_get_by_sha256(
@@ -538,13 +532,15 @@ async def import_from_url(
     staging_dir.mkdir(parents=True, exist_ok=True)
     staging = staging_dir / filename
     try:
-        staging.write_text(markdown_content, encoding="utf-8")
+        await asyncio.to_thread(staging.write_text, markdown_content, encoding="utf-8")
     except OSError as exc:
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise HTTPException(status_code=500, detail="暂存文件写入失败") from exc
 
-    sha = hashlib.sha256(staging.read_bytes()).hexdigest()
-    blob = _store_blob(staging.read_bytes(), sha)
+    # 原实现整读两遍(算 sha 一遍、存 blob 一遍);读一次进线程,两个消费方共用同一份字节
+    data = await asyncio.to_thread(staging.read_bytes)
+    sha = hashlib.sha256(data).hexdigest()
+    blob = await asyncio.to_thread(_store_blob, data, sha)
 
     repos = Repos(session, owner_id=owner_id)
     source, source_created = await repos.sources.create_or_get_by_sha256(

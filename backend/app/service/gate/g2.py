@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any, Literal
 
@@ -24,6 +23,7 @@ from app.service.llm import (
     estimate_tokens,
     truncate_to_tokens,
 )
+from app.service.llm.jsonout import parse_json_object
 from app.service.parse.blocks import flatten_text
 from app.service.parse.types import ParseResult
 
@@ -271,31 +271,9 @@ def build_messages(
     )
 
 
-def _extract_json(text: str) -> str:
-    """剥掉 markdown 代码围栏,并截取第一个 { 到最后一个 } 之间。"""
-    s = text.strip()
-    if s.startswith("```"):
-        lines = s.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        s = "\n".join(lines).strip()
-    if not s.startswith("{"):
-        start, end = s.find("{"), s.rfind("}")
-        if start != -1 and end > start:
-            s = s[start : end + 1]
-    return s
-
-
 def _parse_output(content: str) -> G2Output:
     """把 LLM 文本解析成契约对象;失败抛 ValueError(由调用方决定重试/降级)。"""
-    try:
-        data = json.loads(_extract_json(content))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"不是合法 JSON:{exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("JSON 顶层不是对象")
+    data = parse_json_object(content)
     try:
         return G2Output.model_validate(data)
     except ValidationError as exc:

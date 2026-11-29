@@ -25,12 +25,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentOwnerDep, SessionDep
+from app.api.deps import (
+    CurrentOwnerDep,
+    LLMClientDep,
+    SessionDep,
+    get_llm_client,  # noqa: F401 -- 测试 overrides 键(见 deps docstring)
+)
 from app.api.library import RetrieveCallable, RetrieveDep
 from app.models.qa import QaMessage, QaSession
 from app.repo.qa import KEEP_SESSIONS, QaRepo
@@ -38,7 +43,6 @@ from app.service.llm import LLMClient, LLMError, estimate_tokens
 from app.service.llm.resolve import (
     resolve_agent_enabled,
     resolve_llm_budgets,
-    resolve_llm_config,
     resolve_nickname,
     resolve_tavily_key,
 )
@@ -196,18 +200,6 @@ class RenameSessionRequest(BaseModel):
         if not stripped:
             raise ValueError("title 不能为空白")
         return stripped
-
-
-async def get_llm_client(session: SessionDep, owner_id: CurrentOwnerDep) -> LLMClient:
-    """LLM client 工厂:设置页(DB 单行)优先,回退 .env;每次请求现读 → 热生效。
-
-    测试用 ``dependency_overrides`` 换成带 FakeTransport 的假 client。
-    """
-    base_url, api_key, model = await resolve_llm_config(session, owner_id)
-    return LLMClient(base_url=base_url, api_key=api_key, model=model)
-
-
-LLMClientDep = Annotated[LLMClient, Depends(get_llm_client)]
 
 
 def _cache_hit_rate(hit: int | None, miss: int | None) -> float | None:

@@ -21,10 +21,10 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.api.deps import CurrentOwnerDep, SessionDep
+from app.api.deps import CurrentOwnerDep, SessionDep, body_size_guard
 from app.api.upload import ALLOWED_EXTS  # 上传闸门语义只在 G0 一处,直接复用组装结果
 from app.service.llm import LLMClient
 
@@ -32,6 +32,8 @@ router = APIRouter(prefix="/api", tags=["parse"])
 
 MAX_PARSE_BYTES = 10 * 1024 * 1024  # 单文件上限(docx/pdf 简历类常见 1~5MB)
 BODY_LIMIT_BYTES = 12 * 1024 * 1024  # 请求体上限(multipart 有边界开销,比文件上限松一档)
+# 实现收编在 deps.body_size_guard;lambda 每请求现读常量,保持与各模块手写版等价
+guard_body_size = body_size_guard(lambda: BODY_LIMIT_BYTES)
 FILE_FULL_CHARS = 40_000  # 正文全文直塞上限;超出走 file_analyzer 分析(报告另有上限)
 MAX_IMAGES = 4  # 与 ChatRequest.images max_length、前端 ATTACH_IMAGE_MAX_COUNT 三方对齐
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 单张图字节上限,同前端 ATTACH_IMAGE_MAX_BYTES
@@ -77,16 +79,6 @@ class ParseAttachmentResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     message: str | None = None
     truncated: bool = False
-
-
-async def guard_body_size(request: Request) -> None:
-    """请求体上限先挡一轮:依赖只声明 Request,在解析 multipart 之前执行。"""
-    raw = request.headers.get("content-length", "")
-    if raw.isdigit() and int(raw) > BODY_LIMIT_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"请求体超过上限:{BODY_LIMIT_BYTES // (1024 * 1024)} MB",
-        )
 
 
 @router.post("/parse", response_model=ParseAttachmentResponse)

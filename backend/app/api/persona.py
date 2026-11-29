@@ -22,30 +22,22 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.deps import CurrentOwnerDep, SessionDep
+from app.api.deps import (
+    CurrentOwnerDep,
+    LLMClientDep,
+    SessionDep,
+    get_llm_client,  # noqa: F401 -- 测试 overrides 键(见 deps docstring)
+)
 from app.repo.notes import NotesRepo
 from app.repo.persona import PersonaRepo
 from app.repo.settings import SettingsRepo
 from app.service.charter.generator import generate_charter
-from app.service.llm import LLMClient
-from app.service.llm.resolve import resolve_llm_config
 from app.service.persona.topics import TopicAnalysisError, analyze_topics
 
 router = APIRouter(prefix="/api/persona", tags=["persona"])
-
-
-# ── LLM client 依赖(设置页 DB 配置优先;api_key 不继承 .env) ──
-
-
-async def get_llm_client(session: SessionDep, owner_id: CurrentOwnerDep) -> LLMClient:
-    base_url, api_key, model = await resolve_llm_config(session, owner_id)
-    return LLMClient(base_url=base_url, api_key=api_key, model=model)
-
-
-LLMClientDep = Annotated[LLMClient, Depends(get_llm_client)]
 
 
 # ── 左栏:事实 + 章程 ──

@@ -14,11 +14,12 @@ organizer 合并为一步：LLM 读契约，重写整篇 markdown（补标题、
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 
 from app.service.llm import LLMClient, LLMError, estimate_tokens, truncate_to_tokens
+from app.service.llm.jsonout import parse_json_object
+from app.service.media import video_frame_resolver
 from app.service.parse.blocks import flatten_text
 from app.service.parse.md_parser import parse_md_text
 from app.service.parse.types import ParseResult
@@ -208,34 +209,6 @@ class OrganizeResult:
     meta: dict = field(default_factory=dict)
 
 
-def _extract_json(text: str) -> str:
-    """剥掉 markdown 代码围栏，截取第一个 { 到最后一个 } 之间。"""
-    s = text.strip()
-    if s.startswith("```"):
-        lines = s.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        s = "\n".join(lines).strip()
-    if not s.startswith("{"):
-        start, end = s.find("{"), s.rfind("}")
-        if start != -1 and end > start:
-            s = s[start : end + 1]
-    return s
-
-
-def _parse_output(content: str) -> dict:
-    """解析 LLM 的 JSON 输出；失败抛 ValueError。"""
-    try:
-        data = json.loads(_extract_json(content))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"不是合法 JSON：{exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("JSON 顶层不是对象")
-    return data
-
-
 def _build_user_message(
     parse_result: ParseResult,
     *,
@@ -343,7 +316,7 @@ def _load_video_image_parts(video_images: list[dict], *, max_images: int = 30) -
 
 def _image_restorer_for_video(video_images: list[dict]):
     """organizer 输出 markdown 里的图片标记 → image 块（复用视频清单的 media key）。"""
-    return _video_image_resolver(video_images)
+    return video_frame_resolver(video_images, keep_external=True)
 
 
 def renumber_headings_in_blocks(doc: dict) -> dict:
@@ -422,34 +395,6 @@ def _degraded(
         model=model,
         meta={"degraded": True, "reason": reason[:300]},
     )
-
-
-def _video_image_resolver(video_images: list[dict]):
-    """``baleen-image:N`` → image 块 attrs（media key 来自视频关键帧清单）。
-
-    视频路径专用：帧字节已 store_media 存库，这里按 N 取回 media_key 还原 image 节点。
-    越界/缺失 → None（md_parser 退化成 alt 文本，不崩）。
-    """
-    by_index = {int(img.get("index", i)): img for i, img in enumerate(video_images)}
-
-    def resolve(src: str, alt: str) -> dict | None:
-        from app.service.parse.md_parser import IMAGE_SCHEME
-
-        if not src.startswith(IMAGE_SCHEME):
-            return {"src": src} if src and not src.startswith("data:") else None
-        try:
-            index = int(src[len(IMAGE_SCHEME) :])
-        except ValueError:
-            return None
-        img = by_index.get(index)
-        if img is None or not img.get("media_key"):
-            return None
-        restored = {"media": img["media_key"], "alt": alt or str(img.get("alt") or "")}
-        if img.get("timestamp") is not None:
-            restored["timestamp"] = img["timestamp"]
-        return restored
-
-    return resolve
 
 
 def _dedupe_video_doc(doc: dict | None) -> dict | None:
@@ -588,7 +533,7 @@ def organize_note(
         cost += chat.total_tokens or 0
 
         try:
-            data = _parse_output(chat.content)
+            data = parse_json_object(chat.content)
             break
         except ValueError as exc:
             last_error = str(exc)

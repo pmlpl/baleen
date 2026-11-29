@@ -86,6 +86,39 @@ def media_mime(key: str) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
+def video_frame_resolver(video_images: list[dict], *, keep_external: bool):
+    """视频帧 ``baleen-image:N`` → image 块 attrs 工厂(pipeline 与 organizer 共用)。
+
+    帧字节已 store_media 存库,按 N 取回 media_key 还原 image 节点;越界/缺失 →
+    None(md_parser 退化成 alt 文本,不崩)。非帧图策略由调用方定——两处历史实现
+    曾各自演化出不同行为(copy-drift 现行犯),现在参数化收编:
+    - keep_external=True(organizer 重写路径):外链图保留 ``{"src": src}``(data URI 仍 None)
+    - keep_external=False(pipeline 组装路径):一律 None——video md 里不该有别图,落不了地
+    """
+    from app.service.parse.md_parser import IMAGE_SCHEME  # 懒加载:沿用原两处实现,不动导入图
+
+    by_index = {int(img.get("index", i)): img for i, img in enumerate(video_images)}
+
+    def resolve(src: str, alt: str) -> dict | None:
+        if not src.startswith(IMAGE_SCHEME):
+            if keep_external:
+                return {"src": src} if src and not src.startswith("data:") else None
+            return None
+        try:
+            index = int(src[len(IMAGE_SCHEME) :])
+        except ValueError:
+            return None
+        img = by_index.get(index)
+        if img is None or not img.get("media_key"):
+            return None
+        restored = {"media": img["media_key"], "alt": alt or str(img.get("alt") or "")}
+        if img.get("timestamp") is not None:
+            restored["timestamp"] = img["timestamp"]
+        return restored
+
+    return resolve
+
+
 __all__ = [
     "MAX_MEDIA_BYTES",
     "MEDIA_ROOT",
@@ -94,4 +127,5 @@ __all__ = [
     "media_mime",
     "media_path",
     "store_media",
+    "video_frame_resolver",
 ]

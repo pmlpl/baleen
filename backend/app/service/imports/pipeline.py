@@ -27,7 +27,7 @@ from app.service.chunk import ChunkResult, chunk
 from app.service.embed import EMBEDDING_MODEL, count_tokens, embed_passage
 from app.service.gate import judge as judge_g1
 from app.service.llm import LLMClient
-from app.service.media import store_media
+from app.service.media import store_media, video_frame_resolver
 from app.service.parse import ParseResult, ParseStatus, parse_file
 from app.service.parse.blocks import empty_doc
 from app.service.rewrite.organizer import OrganizeResult, organize_note
@@ -157,32 +157,6 @@ def _load_video_frames(path: Path) -> list[dict] | None:
     return data if isinstance(data, list) else None
 
 
-def _video_image_resolver(video_images: list[dict]):
-    """``baleen-image:N`` → image 块 attrs（media key 来自 sidecar 的帧清单）。"""
-    from app.service.parse.md_parser import IMAGE_SCHEME
-
-    by_index = {int(img.get("index", i)): img for i, img in enumerate(video_images)}
-
-    def resolve(src: str, alt: str) -> dict | None:
-        if not src.startswith(IMAGE_SCHEME):
-            # 非视频帧的普通图片（md 里外链等）：保留 src 引用，交给 media_sink 逻辑不合适，
-            # 这里只在视频 sidecar 场景兜底成「落不了地」——video md 里不该有别的图
-            return None
-        try:
-            index = int(src[len(IMAGE_SCHEME) :])
-        except ValueError:
-            return None
-        img = by_index.get(index)
-        if img is None or not img.get("media_key"):
-            return None
-        restored = {"media": img["media_key"], "alt": alt or str(img.get("alt") or "")}
-        if img.get("timestamp") is not None:
-            restored["timestamp"] = img["timestamp"]
-        return restored
-
-    return resolve
-
-
 def _counts(rows: list) -> tuple[int, int, int]:
     parents = sum(1 for r in rows if r.is_parent)
     return len(rows), parents, len(rows) - parents
@@ -293,7 +267,8 @@ async def run_import_async(
         stages.append((name, round((time.perf_counter() - started) * 1000, 1)))
 
     t = time.perf_counter()
-    data = path.read_bytes()
+    # 整读文件进线程:upload 路径文件可达数十 MB,别卡 worker 的事件循环
+    data = await asyncio.to_thread(path.read_bytes)
     sha = _sha256(data)
     mark("sha256", t)
 
@@ -413,7 +388,8 @@ async def run_import_async(
                     try:
                         raw_text = path.read_text(encoding="utf-8")
                         blocks, chars = parse_md_text(
-                            raw_text, image_resolver=_video_image_resolver(video_images)
+                            raw_text,
+                            image_resolver=video_frame_resolver(video_images, keep_external=False),
                         )
                         pr = ParseResult(
                             parse_status=ParseStatus.OK,
