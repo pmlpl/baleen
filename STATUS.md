@@ -10,10 +10,11 @@
 
 ## 📌 当前状态速览（★ 新会话只读这一节就够，维护者：协调方）
 
-**最后更新**：2026-11-29（优化专家双审计三批落地:快赢批 deps 收编+jsonout 提公共+漂移副本参数化+to_thread、结构批 qa.py 编排段 553 行迁 service 层+内联 SQL 下沉 NotesRepo、治理批 裸except 豁免注释+runs 两类产物口径+一次性脚本删除——审计定论「不是屎山 7.5/10」;此前 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
+**最后更新**：2026-11-29（生图模型全链落地:设置三件套(0022)+```img 围栏兑现(未配置/失败/超限三路降级)+前端图片 src 白名单渲染+存笔记 media key 复用零二次费用,基线 760;此前同日:优化专家双审计三批落地—快赢批 deps 收编+jsonout 提公共+漂移副本参数化+to_thread、结构批 qa.py 编排段 553 行迁 service 层+内联 SQL 下沉 NotesRepo、治理批 裸except 豁免注释+runs 两类产物口径+一次性脚本删除——审计定论「不是屎山 7.5/10」;更早 11-29：嵌入模型换装 Qwen3-Embedding-0.6B——三模型实测拍板,跨语言召回根治；此前 11-28：拖书拖影去字、存笔记两段 LLM 等待补加载反馈、流式中途断流带真实原因上抛(自制网关 429 诊断收口)、理科交互演示:```demo 围栏+沙箱 iframe+笔记导出自包含 HTML、输出上限按模型上限(接用户配置)+对话帧+钉底修复、SVG 截断 8000+角标、流程图 A+B 混用、帧筛选判定升级、视频整理失败不入库、思维导图全展开、mermaid 塌图防护、ruff 清债 + CI/pre-commit 第五道门、alembic check 第四道门）
 
 | 日期 | 批次 | 一句话 | pytest |
 |---|---|---|---|
+| 2026-11-29 | 生图模型（设置+问答+存笔记） | 主人:「设置里加一项生图模型,给 LLM 生图,这样笔记和问答都可以生图了」——三方向拍板:**OpenAI 兼容 images API / ```img 围栏触发 / 存笔记时携带**(organizer 不主动生图,成本可控)。①设置链路:迁移 0022 三件套 `img_base_url/img_api_key/img_model`(与 llm_* 同构;`resolve_img_config` **三项配齐才开**=按张计费防半配置烧钱;key 只回掩码);设置页「模型服务」卡下三行+.env.example IMG_* 兜底。②生图服务:`service/img/client.py`(urllib 与 LLMClient 同栈;b64_json/url 双形态;HTTP/网络错误统一 `ImageGenError` 带可读原因)+`materialize.py`(落库前扫 ```img 围栏→to_thread 调 API→`store_media`→围栏**原位换** `![alt](/api/media/{64hex})`;未配置/失败/**上限 2 张**三路降级为引用行——答案永不因生图失败而失败,无围栏时连设置都不读);FORMAT_GUIDE 加烧钱闸(**仅用户明确要图才出围栏,每轮最多 1 张,不主动配图**);问答两端点接线,流式每张图前发 status「正在生成图片(1/1)…」。③渲染+存笔记:markdown.ts renderInline 加图片分支(**src 白名单**只认 `/api/media/{64hex}` 与 `data:image/*`,外链/伪协议退字面文本防模型注入;独立图片行不套 `<p>`);md_parser **两处** resolver 识别 media URL 直接复用 key(**零二次下载/零二次生图费用**);summarizer+organizer 保留规则点名图片行原样保留;NoteView/灯箱/noteExport 零改动天然复用。探针 **13/13**(白名单/注入/表格/共存) | 760 |
 | 2026-11-29 | 优化审计·治理批 | 裸 `except Exception` 全库清点 53 处 → 真裸集 8 处逐一补豁免理由(noqa: BLE001 统一格式:healthz 探活口径/短链 best-effort/单帧跳过留痕/流式通用文案不外泄内部细节);SessionSidebar fetch 补 AGENTS §9 登记豁免(fetch+blob 鉴权头搬 api/ 封装收益为零);eval/runs 两类产物口径写清(**带日期审计实录不可再生不删**,README「随便删」危险建议修正);make_review_sheet.py 按其自述「一次性用完即删」删除 | 743 |
 | 2026-11-29 | 优化审计·结构批(qa.py 拆分) | 审计 P0 收口:api/qa.py 1316→**763 行**,约 553 行编排段(准备/决策树/联网兜底/持久化)迁 `service/qa/chat.py`(478 行),库内回答机制+`_sse` 迁 `stream.py`(120 行);API 层只留路由+Pydantic 契约模型+命中图回传;`ChatRequest`/`RetrieveCallable` 经 TYPE_CHECKING 引用零环;内联 SQL×2 下沉 NotesRepo(`count_by_status_for_source` 重导三态判据/`get_source_files_for_notes` 命中图回传)——repo 层「不裸用 session 拼 SQL」纪律归位;测试仅 monkeypatch 补丁点随迁(qa_module→chat_module,语义不变) | 743 |
 | 2026-11-29 | 优化审计·快赢批 | deps.py 收编两组逐字副本:get_llm_client(qa/persona 共用同一函数对象,overrides 一处两处生效)+body_size_guard 工厂(**lambda 现读模块常量**保测试 monkeypatch 可达,直接传 int 会冻进闭包——首跑真踩);llm/jsonout.py 提 parse_json_object 单一真源(g2/organizer `_extract_json` 15 行逐字副本;报错文案是降级留痕,统一为半角冒号);media.video_frame_resolver 参数化收编**已漂移副本**(keep_external 开关:pipeline 外链图不落地/organizer 保留 src——85% 相似各自演化是 copy-drift 现行犯);async 阻塞整读×3 改 to_thread(upload 大文件读+落盘/pipeline 读,md 导入顺手消灭双读) | 743 |
@@ -54,7 +55,7 @@
 | 2026-11-23 | 联网搜索两级链 | Tavily 任何失败自动降级 DeepSeek Search，降级留痕 | 680 |
 | 2026-11-23 | 负例集创建批 | 负例 8→25 条，preflight v2 三段式 | 668 |
 
-测试基线 **743 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
+测试基线 **760 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
 
 **backlog #1/#3/#6 全部落地(2026-11-19 深夜续)**：#3 渲染回归探针 35 断言(探针当天抓出 `looksLikeCode` 把 `**粗体**` 开头段落吞成代码的真缺陷,400 父块对拍只 4 处变化全是修复)+ g2_eval 视觉通道修复(9 条 G0 假缺口)+ #6 帧选择评测(16 条题集,首跑 5 FAIL 全对应主人裁决)+ #1 驳回样本筛选工具(发现一个三方标注分歧待裁决)
 
@@ -118,7 +119,7 @@
 ### 测试基线
 
 ```
-cd backend && uv run pytest -q     →  743 passed, 1 xfailed（2026-11-28 断流 LLMError 批实测;730→736[demo 围栏+3 prompt 测]→743[断流带因上抛+7];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
+cd backend && uv run pytest -q     →  760 passed, 1 xfailed（2026-11-29 生图批实测;743→756[生图设置+client+materialize 13 测]→760[存笔记图片链 4 测];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
 ```
 
 基线轨迹：37 → 62 → 77 → 87 → 90 → 109 → 118 → 139（线 M）→ 176（线 Q 批1-8）

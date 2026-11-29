@@ -34,13 +34,16 @@
 | **缓存命中率** | Σhit/Σ(hit+miss) token 加权；分 overall/库内轮/联网轮三桶——联网轮现抓内容结构性不可缓存，偏低不是 bug |
 | **demo 围栏** | ```demo 理科交互演示：模型输出完整自包含 HTML（零外部资源）→ 沙箱 iframe 可交互；**完整文档型 ```html 也自动提升**，片段型保持代码块 → `utils/demo.ts` |
 | **沙箱配方** | demo 的安全边界：`sandbox="allow-scripts"` 刻意不给 same-origin（不透明源，parent/localStorage 全抛）+ srcdoc 注入 CSP `default-src 'none'`（网络全禁）+ postMessage 单向高度通道（伪造源被拒）；与 SVG 沙箱（纯静态零脚本）配套成两档 |
+| **img 围栏** | ```img 生图围栏（生图批，2026-11-29）：围栏内一行生图提示词，模型**仅用户明确要图时**输出（每轮最多 1 张，FORMAT_GUIDE 烧钱闸）；后端落库前兑现——`service/img/materialize.py` 调生图 API → `store_media` 落库 → 围栏**原位换** `![alt](/api/media/{64hex})`；未配置/失败/超限三路降级为引用行，答案永不因生图失败而失败 |
+| **生图模型三件套** | app_settings 的 `img_base_url/img_api_key/img_model`（迁移 0022，与 llm_* 同构）：base_url/model NULL 回退 .env 的 IMG_*；**api_key 不回退**，三项没配齐 `resolve_img_config` 返回 None（按张计费，半配置直接关）；设置页「模型服务」卡下三行 |
+| **media URL 复用** | `![alt](/api/media/{64hex})` 是已落库媒体的标准形态：前端 markdown.ts **src 白名单**只认它与 `data:image/*`（外链/伪协议退字面文本，防模型注入）；后端 md_parser 两处 resolver 识别它直接取 key 建 media 节点（存笔记导入**零二次下载/零二次生图费用**） |
 
 ## 工程与协作
 
 | 词 | 意思 |
 |---|---|
 | **画像页** | 章程页扩成的个人页（api.md v41+）：左栏五项事实可原地编辑，右栏八块真实统计（互斥三分口径）+ 主题打标写 `notes.tags`；「我答过的问题」清单带真实 total → `api.md` 画像节 |
-| **基线** | 全量 pytest 通过数（当前 **743 passed +1 xfailed**）：唯一真源是 STATUS 里 `基线 **N passed**` 加粗声明；动了测试必须同步升它和 CI 的 grep 行——只增不降 |
+| **基线** | 全量 pytest 通过数（当前 **760 passed +1 xfailed**）：唯一真源是 STATUS 里 `基线 **N passed**` 加粗声明；动了测试必须同步升它和 CI 的 grep 行——只增不降 |
 | **doc_lint** | `scripts/doc_lint.py`：文档一致性护栏（端点数/基线声明/链接/台账同步…），pre-commit 拦 ERROR；⚠️ 它只对账声明之间的一致性，不验真实数——协调方终验要独立复跑 |
 | **交付块** | 每批工作的正式记录（产物表/怎么验的/已知限制），归 `backend/delivery/<月>.md` / `frontend/DELIVERY.md`，格式见 HANDOFF §4——没写交付块的交付不算交付 |
 | **ADR** | 架构决策记录 `docs/adr/00XX-*.md`：为什么这么定 + 不这么定的理由，答辩素材 |
