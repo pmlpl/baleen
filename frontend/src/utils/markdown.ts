@@ -77,6 +77,26 @@ function renderInline(raw: string): string {
     })
     .join('')
 
+  // 图片:![alt](src) → <img>。src 白名单——只认已落库媒体(/api/media/{64hex},问答生图
+  // 产物,公开端点直连)与 data:image/*;其余(外链/相对路径/奇怪协议)退字面文本:
+  // 模型输出不可信,绝不让它往答案里注入任意外部图片。
+  // 原文级切+占位保护(与 codes/math 同习语),避免 alt/src 里的 * _ [1] 被后续替换吃掉。
+  const images: string[] = []
+  working = working.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)\)/g,
+    (m, alt: string, src: string) => {
+      const mediaKey = /^\/api\/media\/([0-9a-f]{64})$/.exec(src)?.[1]
+      const isData = /^data:image\/(png|jpeg|webp|gif);base64,/i.test(src)
+      if (mediaKey === undefined && !isData) return m // 不认识的 src → 保持字面文本
+      const safeAlt = escapeHtml(alt)
+      const srcAttr = isData ? escapeHtml(src) : `/api/media/${mediaKey}`
+      images.push(
+        `<figure class="md-figure"><img class="md-img" src="${srcAttr}" alt="${safeAlt}" loading="lazy" /></figure>`,
+      )
+      return `\u0000IMG${images.length - 1}\u0000`
+    },
+  )
+
   const escaped = escapeHtml(working)
 
   const withRefs = escaped
@@ -92,10 +112,11 @@ function renderInline(raw: string): string {
           : `<span class="cite-ref" data-cite="${ref}">${ref}</span>`,
     )
 
-  // 还原行内代码与公式
+  // 还原行内代码、公式与图片
   return withRefs
     .replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codes[Number(i)] ?? '')
     .replace(/\u0000MATH(\d+)\u0000/g, (_m, i: string) => math[Number(i)] ?? '')
+    .replace(/\u0000IMG(\d+)\u0000/g, (_m, i: string) => images[Number(i)] ?? '')
 }
 
 // ---------------- 表格 ----------------
@@ -155,7 +176,14 @@ export function renderMarkdown(markdown: string): string {
 
   const flushParagraph = (): void => {
     if (paragraph.length === 0) return
-    out.push(`<p>${renderInline(paragraph.join(' '))}</p>`)
+    const raw = paragraph.join(' ')
+    // 独立成段的图片行:直接出 <figure>,不套 <p>(figure 是块级元素,套在 p 里
+    // 浏览器会强制闭合 p,留一个空段落)
+    if (/^!\[[^\]]*\]\([^)\s]+\)$/.test(raw.trim())) {
+      out.push(renderInline(raw))
+    } else {
+      out.push(`<p>${renderInline(raw)}</p>`)
+    }
     paragraph = []
   }
 

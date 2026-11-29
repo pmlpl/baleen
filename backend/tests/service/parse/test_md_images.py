@@ -163,3 +163,53 @@ def test_md_oversized_image_degrades_to_alt(
     assert not [b for b in r.blocks["content"] if b["type"] == "image"]
     assert "超大的图" in str(r.blocks), "替代文字保留,正文不丢"
     assert any("单张大小上限" in w for w in r.warnings), "必须明确告知为什么没导入"
+
+
+# ---------------- 生图产物回填(2026-11-29 生图批) ----------------
+# QA 生图把围栏替换成 ![alt](/api/media/{64hex});存笔记导入时这里必须直接复用
+# media key,不重新下载、不二次生图。
+
+_MEDIA_KEY = "0123456789abcdef" * 4  # 64 位 hex
+
+
+def test_parse_md_text_reuses_media_url_key(tmp_path: Path) -> None:
+    """文本入口默认 resolver:/api/media/{key} → media 节点(不是 src 外链)。"""
+    blocks, _ = parse_md_text(f"![一只柴犬](/api/media/{_MEDIA_KEY})")
+    imgs = [b for b in blocks if b["type"] == "image"]
+    assert len(imgs) == 1
+    assert imgs[0]["attrs"]["media"] == _MEDIA_KEY
+    assert "src" not in imgs[0]["attrs"]
+
+
+def test_parse_md_file_reuses_media_url_key(tmp_path: Path) -> None:
+    """文件入口 resolver:同样复用 key,且**不要求文件存在**(不读盘、不联网)。"""
+    md = tmp_path / "note.md"
+    md.write_text(f"前文\n\n![配图](/api/media/{_MEDIA_KEY})\n\n后文", encoding="utf-8")
+    r = parse_md(md, media_sink=store_media)
+    assert r.parse_status == ParseStatus.OK
+    imgs = [b for b in r.blocks["content"] if b["type"] == "image"]
+    assert len(imgs) == 1
+    assert imgs[0]["attrs"]["media"] == _MEDIA_KEY
+
+
+def test_parse_md_external_url_still_not_fetched(tmp_path: Path) -> None:
+    """回归:普通外链图仍只留 src 引用(白名单只认 /api/media/{64hex})。"""
+    md = tmp_path / "note.md"
+    md.write_text("![外链](https://example.com/a.png)", encoding="utf-8")
+    r = parse_md(md, media_sink=store_media)
+    imgs = [b for b in r.blocks["content"] if b["type"] == "image"]
+    assert imgs[0]["attrs"]["src"] == "https://example.com/a.png"
+    assert "media" not in imgs[0]["attrs"]
+
+
+def test_parse_md_bad_media_url_not_reused(tmp_path: Path) -> None:
+    """畸形 media URL(key 不是 64 hex)不进 media 分支——防伪造路径。
+
+    当前行为:既不是合法 media URL、也没有 ``://``、磁盘上也没有该文件 →
+    整张图落不了地,节点不生成(退 alt 文本);关键是**绝不**把它当 media key。
+    """
+    md = tmp_path / "note.md"
+    md.write_text("![坏](/api/media/shortkey)", encoding="utf-8")
+    r = parse_md(md, media_sink=store_media)
+    imgs = [b for b in r.blocks["content"] if b["type"] == "image"]
+    assert not any("media" in b["attrs"] for b in imgs), "畸形 key 绝不当 media 复用"

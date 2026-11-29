@@ -67,6 +67,11 @@ body {
   max-width: min(100%, 640px); border: 1px solid var(--line);
   border-radius: 8px; background: var(--panel);
 }
+.md-figure { margin: 16px 0; text-align: center; }
+.md-figure img {
+  max-width: min(100%, 640px); border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel);
+}
 table { margin: 14px 0; border-collapse: collapse; border: 1px solid var(--line); font-size: 13.5px; }
 th, td { padding: 7px 12px; border: 1px solid var(--line); }
 th { background: var(--neutral-soft); font-weight: 600; }

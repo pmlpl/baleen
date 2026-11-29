@@ -23,6 +23,8 @@ def organize_conversation_messages(title: str, dialogue: str) -> list[dict[str, 
         "② 保留代码块、```mermaid、```mindmap、```svg 与 ```demo 图块"
         "(原样保留围栏和内容,别把图转成文字描述;```demo 是完整 HTML 交互程序,"
         "一行都不能改),"
+        "**图片行 ![alt](/api/media/…) 必须原样保留**(整行照抄,不要改写 URL、"
+        "不要删图、不要把图片转成文字描述);"
         "开头加一级标题(用对话主题命名)与一句概述;\n"
         "③ 只用对话里出现过的信息;\n"
         "④ **出处标记必须原样保留**:正文里的 [1] / [W1] 这类方括号编号照抄,"

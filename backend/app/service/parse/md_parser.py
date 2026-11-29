@@ -13,6 +13,7 @@ token 流直转:块级 token 用栈组装,行内 token 递归处理 marks
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -295,10 +296,28 @@ def split_image_markers(
     return out
 
 
+# 已落库媒体图的反向识别:QA 生图(materialize)把围栏替换成
+# ``![alt](/api/media/{64hex})``;存笔记时这里直接复用 key——不重新下载、
+# 不产生二次生图费用。两处 resolver(文件入口/文本默认)共用这一个判据。
+_MEDIA_URL_RE = re.compile(r"^/api/media/([0-9a-f]{64})$")
+
+
+def media_key_from_url(src: str) -> str | None:
+    """``/api/media/{64hex}`` → key;不是该形态返回 None(调用方继续原逻辑)。"""
+    m = _MEDIA_URL_RE.match(src or "")
+    return m.group(1) if m else None
+
+
 def _default_resolver(src: str, _alt: str) -> dict | None:
-    """没有媒体后端时的口径:保留 src 引用(不下载、不展平),图片节点仍然成立。"""
+    """没有媒体后端时的口径:保留 src 引用(不下载、不展平),图片节点仍然成立。
+
+    例外:``/api/media/{key}`` 是已落库的媒体(问答生图产物),直接转 media 节点。
+    """
     if not src or src.startswith("data:"):
         return None
+    key = media_key_from_url(src)
+    if key is not None:
+        return {"media": key}
     return {"src": src}
 
 
@@ -333,6 +352,10 @@ def parse_md(
     def resolve(src: str, alt: str) -> dict | None:
         if src.startswith(IMAGE_SCHEME) or src.startswith("data:"):
             return None
+        # 已落库媒体(问答生图产物):直接复用 key,不读文件、不重复生图
+        key = media_key_from_url(src)
+        if key is not None:
+            return {"media": key, "alt": alt}
         if "://" in src:  # 外链:不联网抓取(G0 不做网络 IO),只记引用
             return {"src": src}
         target = (base / src).resolve()

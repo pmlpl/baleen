@@ -502,6 +502,22 @@ textarea:focus-visible {
   background: #f8f5ee;
 }
 
+/* markdown 图片(问答生图产物 ![alt](/api/media/key);NoteView 的笔记图走 .note-img) */
+.md-figure {
+  margin: 16px 0;
+  text-align: center;
+}
+
+.md-figure .md-img {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgb(46 42 36 / 12%);
+}
+
+/* 笔记导出(noteExport.ts)复用的纸墨样式子集,这里同步一份图片规则 */
+
 /* 嵌套列表缩进 */
 .md li > ul,
 .md li > ol {
