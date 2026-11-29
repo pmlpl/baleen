@@ -37,6 +37,7 @@ def test_generate_image_b64_response(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["url"] == "https://img.example.com/v1/images/generations"  # 末斜杠归一化+拼端点
     assert seen["payload"]["model"] == "gpt-image-1"
     assert seen["payload"]["response_format"] == "b64_json"
+    assert seen["payload"]["watermark"] is False  # 显式关水印(SenseNova 网关不传=默认打)
     assert "柴犬" in seen["payload"]["prompt"]
 
 

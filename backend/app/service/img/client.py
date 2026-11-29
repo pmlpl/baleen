@@ -55,7 +55,14 @@ def generate_image(
     if not prompt:
         raise ImageGenError("生图提示词为空")
     url = base_url.rstrip("/") + "/images/generations"
-    payload = {"model": model, "prompt": prompt, "n": 1, "response_format": "b64_json"}
+    # watermark=False:SenseNova 系生图网关不传就默认打水印,显式关掉(官方 SDK 同款参数)
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": 1,
+        "response_format": "b64_json",
+        "watermark": False,
+    }
     try:
         data = _request_json(url, api_key, payload, timeout)
     except urllib.error.HTTPError as exc:
