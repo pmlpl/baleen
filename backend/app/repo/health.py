@@ -9,6 +9,6 @@ async def ping_db() -> bool:
     try:
         async with session_factory() as session:
             await session.execute(text("SELECT 1"))
-    except Exception:
+    except Exception:  # noqa: BLE001 —— /healthz 探活口径:DB 任何故障都按「不健康」报,不炸端点
         return False
     return True

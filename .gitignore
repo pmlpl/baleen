@@ -16,6 +16,7 @@ eval/inputs/samples/_inbox/*
 #   eval/rubric.md              标注指南
 #   eval/TASK.md                评测任务书
 #   eval/runs/report.md         评测报告快照（论文引用）
+#   eval/runs/<日期>.md         带日期的人工审计实录（spike/复核/换装决策取证，不可再生，2026-11-22 起惯例）
 #   eval/scripts/*.py           评测脚本
 
 # ---------- 评测产物：可随时重跑生成 ----------

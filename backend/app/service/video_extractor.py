@@ -920,7 +920,7 @@ def transcribe_frames(
             kept_notes.append(f"- {_format_timestamp(timestamp)} {fc.alt}{tl_note}")
             kept += 1
             results.append(fc)
-        except Exception:
+        except Exception:  # noqa: BLE001 —— 单帧判定失败只跳这一帧(理由与留痕口径见下行计数)
             failed += 1  # 单帧失败跳过（不丢其他帧）；计数留痕供全灭时定性
 
     # 同场景双候选都存活 → 只留时间靠后的一帧（后段画面更可能已稳定）。
@@ -1251,7 +1251,7 @@ def _extract_generic_content(
                 cookies_file=cookies_file,
                 output_dir=output_dir,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 —— 链接解析路径顺带拿视频是加分项:下载失败不影响下面的音频转写主路
             pass  # 视频下载失败不影响音频转写
 
     # ④ 公共尾部：转写 + 场景抽帧 + 嵌图（finally rmtree output_dir）

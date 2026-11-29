@@ -226,6 +226,8 @@ function onRenameKeydown(event: KeyboardEvent): void {
 /**
  * 导出会话为 Markdown。
  * 不能用 <a download>(浏览器无法给导航请求加 Authorization 头),改成 fetch + blob。
+ * ⚠️ AGENTS §9「组件只调 api/ 封装」的登记豁免:fetch+blob 下载链路搬进 api/ 封装
+ * 收益为零(鉴权头逻辑本就在这一处),别再拷第二份。
  */
 async function exportSession(sessionId: number): Promise<void> {
   try {

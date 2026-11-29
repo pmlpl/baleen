@@ -63,7 +63,7 @@ def resolve_video_id(url: str) -> str:
         m = _VIDEO_PAGE_RE.search(final)
         if m:
             return m.group(1)
-    except Exception:
+    except Exception:  # noqa: BLE001 —— 分享文案/短链解析 best-effort:解不出退回 hash 占位,dedupe 键仍稳定
         pass
     # 实在解不开，退回 hash 占位（提取流程会失败，但至少 dedupe 键稳定）
     return extract_douyin_id(url) or "unknown"

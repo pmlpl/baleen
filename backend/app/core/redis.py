@@ -12,5 +12,5 @@ def create_redis_client() -> Redis:
 async def ping(client: Redis) -> bool:
     try:
         return bool(await client.ping())
-    except Exception:
+    except Exception:  # noqa: BLE001 —— /healthz 探活口径:Redis 任何故障都按「不健康」报,不炸端点
         return False

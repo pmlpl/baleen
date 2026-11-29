@@ -131,7 +131,7 @@ def fetch_bilibili(url: str, *, sessdata: str = "") -> BilibiliResult:
             bvid = extract_bvid(resolved)
             if bvid:
                 url = resolved  # 用解析后的 URL（含 BV 号和 ?p= 参数）
-        except Exception:
+        except Exception:  # noqa: BLE001 —— 短链解析是 best-effort:解不出按原 URL 继续,下面 extract 失败自会报中文错误
             pass
     if not bvid:
         raise BilibiliError("无法从链接中识别 BV 号,请输入完整的 B 站视频链接")

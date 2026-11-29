@@ -468,7 +468,7 @@ async def chat_stream_endpoint(
             )
         except LLMError as exc:
             yield _sse("error", {"detail": str(exc)})
-        except Exception:
+        except Exception:  # noqa: BLE001 —— 未分类异常不外泄内部细节(可能含敏感栈),只给通用文案;真实原因链走上面的 LLMError 分支(680409c)
             yield _sse("error", {"detail": "流式回答中断,请重试"})
 
     return StreamingResponse(
