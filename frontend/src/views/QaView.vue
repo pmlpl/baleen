@@ -10,34 +10,38 @@
  * (库内笔记本页打开靠 keep-alive 保住对话,联网出处开新窗)。
  * 「缓存 xx%」是前缀缓存的会话平均命中率(Σhit/Σ(hit+miss)),首问没有缓存数据时不显示。
  * 数据全部来自 API(会话/消息已落库),本地 ref 不用 store,不引第三方库。
+ *
+ * 逻辑分层(2026-11-29 石头③拆分,页面只留编排与模板绑定):
+ * - ``composables/useChatSend``  消息收发与 SSE 流式
+ * - ``composables/useChatSessions`` 会话列表/打开/新建/重命名/删除
+ * - ``composables/useSlashAndPicker`` 斜杠命令 + 引用笔记选择器
+ * - ``composables/useChatAttach`` 对话附件(文档/图片两条通道)
+ * - ``composables/useChatDraft`` 草稿持久化 + 会话 id 同步 URL
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { ApiError, describeApiError } from '../api/http'
-import { listNotes } from '../api/notes'
-import type { NoteListItem } from '../api/notes'
-import { parseAttachment } from '../api/parse'
-import {
-  getSession,
-  listSessions,
-  planSessionNote,
-  saveSessionNote,
-  type ChatAttachment,
-  type ChatImageAttachment,
-} from '../api/qa'
+import { describeApiError } from '../api/http'
+import { planSessionNote, saveSessionNote } from '../api/qa'
 
-import type { NotePlanResponse, QaSessionItem, SaveNoteRequest } from '../api/qa'
+import type { NoteListItem } from '../api/notes'
+import type {
+  ChatAttachment,
+  ChatImageAttachment,
+  NotePlanResponse,
+  QaSessionItem,
+  SaveNoteRequest,
+} from '../api/qa'
 import { renderMarkdown } from '../utils/markdown'
-import { renderDemosIn } from '../utils/demo'
-import { renderMermaidIn } from '../utils/mermaid'
-import { renderMindmapsIn } from '../utils/mindmap'
-import { renderSvgsIn } from '../utils/svg'
 
 import NotePicker from '../components/NotePicker.vue'
 import SessionSidebar from '../components/SessionSidebar.vue'
 import SlashMenu from '../components/SlashMenu.vue'
+import { useChatAttach } from '../composables/useChatAttach'
+import { useChatDraft } from '../composables/useChatDraft'
 import { useChatSend, type ChatMessage } from '../composables/useChatSend'
+import { useChatSessions } from '../composables/useChatSessions'
+import { useSlashAndPicker, type NoteRef } from '../composables/useSlashAndPicker'
 
 const TOP_K = 5
 
@@ -71,6 +75,7 @@ function openSlashFromButton(): void {
   updateSlash()
   focusQaInput()
 }
+const errorText = ref('')
 const loadingSession = ref(false)
 /** 交互式存笔记:主题计划(非 null 时输入框区域变成选项卡) */
 const notePlan = ref<NotePlanResponse | null>(null)
@@ -81,168 +86,29 @@ const noteCustomText = ref('')
 
 // ---------------- 对话附件(参考文件给 AI 看,不入库) ----------------
 
-/** 图片扩展名:走视觉通道(读成 data URL,后端 attach_images);与文档附件分开存 */
-const IMAGE_FILE_RE = /\.(jpe?g|png|gif|webp|bmp)$/i
-/** 单张图片上限:base64 进 prompt 太大烧 token,5MB 够大多数截图 */
-const ATTACH_IMAGE_MAX_BYTES = 5 * 1024 * 1024
-/** 单次提问最多挂的图片数(与后端 ChatRequest.images max_length 对齐) */
-const ATTACH_IMAGE_MAX_COUNT = 4
-/** 单次提问最多挂的文档附件数(与后端 ChatRequest.attachments max_length=5 对齐) */
-const ATTACH_TEXT_MAX_COUNT = 5
-
 const attachFileInput = ref<HTMLInputElement | null>(null)
 /** 已挂的文本附件 chips;随下一次提问发给后端,发送后清空(与引用笔记同口径) */
 const attachments = ref<ChatAttachment[]>([])
 /** 已挂的图片附件 chips(走视觉通道);与文本附件同消耗口径 */
 const imageAttachments = ref<ChatImageAttachment[]>([])
 
-/** data URL → Blob(后端 /api/parse 回传的图片都是 data URL 形态,缩图函数吃 Blob)。 */
-async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
-  const resp = await fetch(dataUrl)
-  return await resp.blob()
-}
+const { removeAttachment, removeImageAttachment, onAttachPicked, onChatDrop } = useChatAttach({
+  attachments,
+  imageAttachments,
+  errorText,
+})
 
-/** 把图片(Blob/File 均可)用 canvas 缩到长边 ≤1024px、导出 JPEG data URL。
- * 网关对大 payload 返 413,视觉模型也不需要原分辨率;统一 JPEG 体积小、模型友好。 */
-function resizeImageToDataUrl(
-  file: Blob,
-  maxDim = 1024,
-  quality = 0.8,
-): Promise<{ dataUrl: string; mime: string }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    const url = URL.createObjectURL(file)
-    img.onload = () => {
-      URL.revokeObjectURL(url)
-      let { width, height } = img
-      if (width > maxDim || height > maxDim) {
-        if (width >= height) {
-          height = Math.round((height * maxDim) / width)
-          width = maxDim
-        } else {
-          width = Math.round((width * maxDim) / height)
-          height = maxDim
-        }
-      }
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (ctx === null) {
-        reject(new Error('canvas 2D 上下文不可用'))
-        return
-      }
-      ctx.drawImage(img, 0, 0, width, height)
-      resolve({ dataUrl: canvas.toDataURL('image/jpeg', quality), mime: 'image/jpeg' })
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('图片解码失败'))
-    }
-    img.src = url
-  })
-}
-
-/** 把选中的文件分流:图片 → 前端视觉通道;文档类一律交后端 /api/parse 统一解析(G0,不入库)。
- * 格式白名单/编码探测/HTML 剥 base64/大文件分析分层都在后端,前端不再读文本。 */
-async function addAttachmentFiles(files: FileList | File[]): Promise<void> {
-  const list = Array.from(files)
-  for (const file of list) {
-    const isImage = IMAGE_FILE_RE.test(file.name) || file.type.startsWith('image/')
-    if (isImage) {
-      if (file.size > ATTACH_IMAGE_MAX_BYTES) {
-        errorText.value = `《${file.name}》超过 5MB,不适合当对话图片附件;请去笔记库页「导入笔记」。`
-        continue
-      }
-      if (imageAttachments.value.length >= ATTACH_IMAGE_MAX_COUNT) {
-        errorText.value = `一次最多挂 ${ATTACH_IMAGE_MAX_COUNT} 张图片。`
-        continue
-      }
-      try {
-        const { dataUrl, mime: im } = await resizeImageToDataUrl(file)
-        if (imageAttachments.value.some((a) => a.name === file.name)) continue
-        imageAttachments.value.push({ name: file.name, mime: im, data_url: dataUrl })
-        errorText.value = ''
-      } catch {
-        errorText.value = `《${file.name}》读取失败`
-      }
-      continue
-    }
-    if (attachments.value.length >= ATTACH_TEXT_MAX_COUNT) {
-      errorText.value = `一次最多挂 ${ATTACH_TEXT_MAX_COUNT} 个文档附件(与后端上限对齐)。`
-      continue
-    }
-    // 解析可能要几十秒(扫描件逐页视觉识别 / 大文件 map-reduce 分析),给明确的进行中提示
-    errorText.value = `正在解析《${file.name}》…`
-    try {
-      const resp = await parseAttachment(file)
-      if (resp.status !== 'ok') {
-        errorText.value = `《${file.name}》:${resp.message ?? '解析失败'}`
-        continue
-      }
-      // 正文进文档附件(全文或分析报告,分层在后端做完);同名去重
-      if (resp.text !== '' && !attachments.value.some((a) => a.name === file.name)) {
-        attachments.value.push({
-          name: file.name,
-          text: resp.text,
-          analyzed: resp.mode === 'analyzed',
-        })
-      }
-      // 文内图片(md/html 的 data URI / 本地图)转前端视觉通道,与直接挂图片同一条路(canvas 缩图)
-      for (const img of resp.images) {
-        if (imageAttachments.value.length >= ATTACH_IMAGE_MAX_COUNT) {
-          errorText.value = `一次最多挂 ${ATTACH_IMAGE_MAX_COUNT} 张图片,多余的已丢弃。`
-          break
-        }
-        if (imageAttachments.value.some((a) => a.name === img.name)) continue
-        const blob = await dataUrlToBlob(img.data_url)
-        const { dataUrl, mime } = await resizeImageToDataUrl(blob)
-        imageAttachments.value.push({ name: img.name, mime, data_url: dataUrl })
-      }
-      // 后端 warnings(编码容错/图片超限/大文件已分析等)透传给用户
-      errorText.value = resp.warnings.length > 0 ? `《${file.name}》:${resp.warnings.join(';')}` : ''
-    } catch (error) {
-      errorText.value = `《${file.name}》解析失败:${describeApiError(error)}`
-    }
-  }
-}
-
-function removeAttachment(idx: number): void {
-  attachments.value.splice(idx, 1)
-}
-
-function removeImageAttachment(idx: number): void {
-  imageAttachments.value.splice(idx, 1)
-}
-
-function onAttachPicked(event: Event): void {
-  const inputEl = event.target as HTMLInputElement
-  if (inputEl.files !== null && inputEl.files.length > 0) {
-    void addAttachmentFiles(inputEl.files)
-  }
-  inputEl.value = '' // 允许下次选同一个文件
-}
-
-/** 拖入文件 → 当附件(替代旧的「拖入即导入笔记库」)。 */
-function onChatDrop(event: DragEvent): void {
-  const files = event.dataTransfer?.files
-  if (files !== undefined && files.length > 0) {
-    event.preventDefault()
-    void addAttachmentFiles(files)
-  }
-}
-
-// ---------------- 斜杠命令(菜单 UI 在 components/SlashMenu.vue;输入框是共享的,开关/过滤/键盘路由留在本页) ----------------
-
-interface ChatCommand {
-  name: string
-  desc: string
-  keywords: string[]
-  run: () => void
-}
+// ---------------- 斜杠命令与引用笔记 ----------------
 
 const slashOpen = ref(false)
 const slashActive = ref(0)
+
+/** 已引用的笔记 chips;随下一次提问发给后端 */
+const referencedNotes = ref<NoteRef[]>([])
+/** 笔记选择器开着时,输入框变成筛选框,上方列出匹配笔记 */
+const notePicker = ref(false)
+const pickerNotes = ref<NoteListItem[]>([])
+const pickerLoading = ref(false)
 
 // ---------------- 输入历史(↑ 召回上一条发送内容,↓ 回到草稿) ----------------
 
@@ -305,214 +171,6 @@ function onInputKeydown(event: KeyboardEvent): void {
   }
   onHistoryKeydown(event)
 }
-
-/**
- * 斜杠命令(**只留唯一入口的**,主人 2026-11-25 铁律「不重叠功能和内容」)。
- *
- * 已删两条 —— 它们各自已有别的入口,留着就是同一功能的第二个入口:
- * - `/新对话` → 侧栏「+ 新对话」按钮(显式、一眼懂)
- * - `/导出`   → 会话行右键菜单「导出 Markdown」(且能导出**任意**会话,作用域更宽)
- *
- * 留下的两条**没有其他入口**,而斜杠菜单本身是可见的(输入框左侧「/」钮),
- * 点开就能看到它们 —— 所以既不算重复入口,也不会不可发现。
- */
-const CHAT_COMMANDS: ChatCommand[] = [
-  {
-    name: '/存为笔记',
-    desc: '分析本次对话,给出生成选项',
-    keywords: ['笔记', '存', '整理', 'note'],
-    run: () => {
-      void saveAsNote()
-    },
-  },
-  {
-    name: '/检索',
-    desc: '找一篇笔记引用到提问,AI 直接围绕它回答',
-    keywords: ['检索', '引用', '搜索', '找', 'search'],
-    run: () => {
-      openNotePicker()
-    },
-  },
-]
-
-// ---------------- 引用笔记(告诉 AI「在问什么」;检索仍会跑找关联笔记;弹层 UI 在 components/NotePicker.vue) ----------------
-
-interface NoteRef {
-  id: number
-  title: string
-}
-
-/** 已引用的笔记 chips;随下一次提问发给后端 */
-const referencedNotes = ref<NoteRef[]>([])
-/** 笔记选择器开着时,输入框变成筛选框,上方列出匹配笔记 */
-const notePicker = ref(false)
-const pickerNotes = ref<NoteListItem[]>([])
-const pickerLoading = ref(false)
-let pickerSeq = 0
-
-// ---------------- 输入草稿(按会话存 localStorage,刷新/切会话不丢) ----------------
-
-const DRAFT_KEY_PREFIX = 'baleen-qa-draft::'
-/** 进笔记选择器前的草稿:picker 复用输入框当筛选词,退出时还原 */
-let draftBeforePicker = ''
-
-/** 当前会话对应的草稿 key;新会话(未落库)用 'new' */
-function draftKey(): string {
-  return DRAFT_KEY_PREFIX + (currentSessionId.value === null ? 'new' : String(currentSessionId.value))
-}
-
-/** 恢复当前会话的输入草稿(挂载/openSession/startNew 时调用) */
-function loadDraft(): void {
-  let saved = ''
-  try {
-    saved = localStorage.getItem(draftKey()) ?? ''
-  } catch {
-    /* storage 禁用/满:跳过恢复,不影响主流程 */
-  }
-  input.value = saved
-}
-
-// 草稿随打字持久化;picker/slash 模式下输入框被复用为筛选/命令词,不存。
-// ⚠️ slashOpen 不能当唯一判据:它在 @input 的 updateSlash 里才置位,而 v-model 的
-// 赋值监听先于 updateSlash 执行,watch 的 flush 可能落在两者之间的窗口里(C2 探针
-// 实测:fill 整词与逐字键入都复现)——窗口内 slashOpen 仍是 false,命令词会被当草稿
-// 写进 localStorage,之后 /新对话 一执行,loadDraft() 又把命令词还原进输入框。
-// 所以再加一道值判据:以 / 开头的输入就是命令词(updateSlash 对每个输入事件都会
-// 重算 slashOpen = startsWith('/')),一律不存,不依赖置位时序。
-watch(input, () => {
-  if (notePicker.value || slashOpen.value || input.value.startsWith('/')) return
-  try {
-    localStorage.setItem(draftKey(), input.value)
-  } catch {
-    /* storage 禁用/满:跳过持久化 */
-  }
-})
-
-function openNotePicker(): void {
-  draftBeforePicker = input.value
-  notePicker.value = true
-  input.value = ''
-  void loadPickerNotes('')
-}
-
-function closeNotePicker(): void {
-  notePicker.value = false
-  pickerNotes.value = []
-  input.value = draftBeforePicker // 还原进 picker 前的草稿
-}
-
-function toggleNoteRef(note: NoteRef): void {
-  const idx = referencedNotes.value.findIndex((r) => r.id === note.id)
-  if (idx >= 0) referencedNotes.value.splice(idx, 1)
-  else referencedNotes.value.push(note)
-}
-
-/** 从选择器选中一篇笔记:回填引用 chip → 关选择器(还原草稿) → 清输入。
- * 列表点击(NotePicker 的 select 事件)与 Enter 选第一篇走同一条路,顺序与拆分前一致。 */
-function pickNote(note: NoteRef): void {
-  toggleNoteRef(note)
-  closeNotePicker()
-  input.value = ''
-}
-
-function removeNoteRef(id: number): void {
-  referencedNotes.value = referencedNotes.value.filter((r) => r.id !== id)
-}
-
-/** 输入文字 → 按标题筛笔记(300ms 防抖;过期响应丢弃) */
-const loadPickerNotes = async (query: string): Promise<void> => {
-  const seq = ++pickerSeq
-  pickerLoading.value = true
-  try {
-    const resp = await listNotes({ q: query === '' ? undefined : query, limit: 8 })
-    if (seq !== pickerSeq) return
-    pickerNotes.value = resp.items
-  } catch {
-    if (seq === pickerSeq) pickerNotes.value = []
-  } finally {
-    if (seq === pickerSeq) pickerLoading.value = false
-  }
-}
-
-let pickerDebounce: ReturnType<typeof setTimeout> | undefined
-
-function onPickerInput(): void {
-  if (!notePicker.value) return
-  if (pickerDebounce !== undefined) clearTimeout(pickerDebounce)
-  pickerDebounce = setTimeout(() => {
-    void loadPickerNotes(input.value.trim())
-  }, 300)
-}
-
-/** 选择器开着时:Enter 选第一篇,Esc 关闭;不发送消息 */
-function onPickerKeydown(event: KeyboardEvent): void {
-  if (!notePicker.value) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closeNotePicker()
-    return
-  }
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    const first = pickerNotes.value[0]
-    if (first !== undefined) {
-      pickNote({ id: first.id, title: first.title })
-    }
-  }
-}
-
-/** 按命令名或关键词过滤;query 为空时展示全部 */
-const slashMatches = computed<ChatCommand[]>(() => {
-  const query = input.value.slice(1).trim().toLowerCase()
-  if (query === '') return CHAT_COMMANDS
-  return CHAT_COMMANDS.filter(
-    (c) => c.name.toLowerCase().includes(query) || c.keywords.some((k) => k.toLowerCase().includes(query)),
-  )
-})
-
-function closeSlash(): void {
-  slashOpen.value = false
-  slashActive.value = 0
-}
-
-function updateSlash(): void {
-  if (notePicker.value) return // 笔记选择器开着时输入的是筛选词,不再拉起命令菜单
-  slashOpen.value = input.value.startsWith('/')
-  slashActive.value = 0
-}
-
-function executeSlash(cmd: ChatCommand): void {
-  // 先清输入再关菜单:此刻 slash 还开着,watch 不会把空串写进草稿(保住原本的问题草稿)
-  input.value = ''
-  closeSlash()
-  cmd.run()
-}
-
-/** 菜单打开时接管方向键/回车/Tab/Esc;Enter 不再提交表单 */
-function onSlashKeydown(event: KeyboardEvent): void {
-  if (!slashOpen.value) return
-  const matches = slashMatches.value
-  if (event.key === 'Escape') {
-    closeSlash()
-    return
-  }
-  if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    if (matches.length > 0) slashActive.value = (slashActive.value + 1) % matches.length
-    return
-  }
-  if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    if (matches.length > 0) slashActive.value = (slashActive.value - 1 + matches.length) % matches.length
-    return
-  }
-  if (event.key === 'Enter' || event.key === 'Tab') {
-    event.preventDefault()
-    const picked = matches[slashActive.value]
-    if (picked !== undefined) executeSlash(picked)
-  }
-}
-const errorText = ref('')
 
 const msgListEl = ref<HTMLElement | null>(null)
 
@@ -603,26 +261,6 @@ const hasAssistantMessage = computed(() => messages.value.some((m) => m.role ===
 /** 状态行显示哪个模型:作答中显示本轮的,否则显示上一条回答用的 */
 const displayModel = computed<string | null>(() => pendingModel.value ?? lastModel.value)
 
-async function refreshSessions(): Promise<void> {
-  try {
-    sessions.value = (await listSessions()).items
-  } catch {
-    /* 侧栏拉取失败不打断聊天主流程 */
-  }
-}
-
-onBeforeUnmount(() => {
-  stopThinkingTimer()
-})
-
-onMounted(() => {
-  void refreshSessions()
-  // URL 带了 ?session=N → 直接恢复那个会话(草稿在 openSession 里恢复)
-  const sid = Number(route.query.session)
-  if (Number.isFinite(sid) && sid > 0) void openSession(sid)
-  else loadDraft() // 没指定会话 → 恢复新会话草稿
-})
-
 function scrollBottom(): void {
   void nextTick(() => {
     const el = msgListEl.value
@@ -668,126 +306,7 @@ function onWeaveScroll(): void {
   }, 120)
 }
 
-/** 会话 id 同步到 URL(?session=N):刷新/分享都能回到同一会话 */
-function syncSessionUrl(id: number | null): void {
-  void router.replace({
-    query: { ...route.query, session: id === null ? undefined : String(id) },
-  })
-}
-
-function startNew(): void {
-  currentSessionId.value = null
-  messages.value = []
-  errorText.value = ''
-  referencedNotes.value = []
-  attachments.value = []
-  imageAttachments.value = []
-  cancelNotePlan()
-  loadDraft() // 新会话恢复自己的草稿
-  syncSessionUrl(null)
-}
-
-async function openSession(id: number): Promise<void> {
-  if (sending.value) return
-  loadingSession.value = true
-  errorText.value = ''
-  try {
-    const detail = await getSession(id)
-    currentSessionId.value = detail.id
-    messages.value = detail.messages
-    syncSessionUrl(id)
-    loadDraft() // 恢复这个会话自己的输入草稿
-    scrollBottom()
-    // 历史消息里可能有 mermaid 图 / SVG 插图。渲染器是异步的,渲染完会把列表撑高,
-    // 只调一次 scrollBottom 就被撑回中间(主人:每次打开会话都停在顶部,要自己滚到
-    // 最下面)——所以渲染完 + 双帧后各钉一次。渲染器对已渲染块幂等,重复调用安全。
-    await nextTick()
-    if (msgListEl.value !== null) {
-      await Promise.all([
-        renderDemosIn(msgListEl.value),
-        renderMermaidIn(msgListEl.value),
-        renderMindmapsIn(msgListEl.value),
-        renderSvgsIn(msgListEl.value),
-      ])
-      await nextTick()
-      scrollBottom()
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      )
-      scrollBottom()
-    }
-  } catch (error) {
-    // 旧会话可能已被保留策略清理(每用户只留最近 50 个;别的标签页里建新会话会顶掉它):
-    // 落到新对话并给一句人话,别让用户对着「接口还没就绪」猜
-    if (error instanceof ApiError && error.status === 404) {
-      startNew()
-      errorText.value = '这个会话已被清理(系统只保留最近 50 个会话),已开新对话。'
-      return
-    }
-    errorText.value = describeApiError(error)
-  } finally {
-    loadingSession.value = false
-  }
-}
-
-// ---------------- 侧栏事件(组件 emit 回来,父组件同步自己持有的数据) ----------------
-
-/**
- * 重命名成功:只改本地那一行。后端刻意不刷 updated_at(位次不动),
- * 所以无需重拉列表 —— 这也是侧栏把它作为事件回传而非直接改 prop 的原因。
- */
-function onSessionRenamed(id: number, title: string): void {
-  const row = sessions.value.find((s) => s.id === id)
-  if (row !== undefined) row.title = title
-}
-
-/** 会话已删除:若删的是当前会话则回到新对话,然后重拉列表让位次补齐 */
-async function onSessionDeleted(id: number): Promise<void> {
-  if (currentSessionId.value === id) startNew()
-  await refreshSessions()
-}
-
-/**
- * 发送一问:乐观上屏 → SSE 流式增量 → 结束/失败收尾。
- *
- * 逻辑整体住在 ``composables/useChatSend.ts``(2026-11-26 拆出):
- * 它读写 16 个本页状态,拆组件会变成 16 个 prop 的管道,所以用 composable
- * 共享同一份 ref。这里只留装配 —— 传入本页的 ref 与局部回调,
- * 模板里的 ``@submit.prevent="send()"`` 保持不变。
- */
-const { send: sendChat } = useChatSend(
-  {
-    input,
-    sending,
-    slashOpen,
-    errorText,
-    messages,
-    currentSessionId,
-    pendingModel,
-    streamingStarted,
-    agentStatus,
-    sentHistory,
-    historyIndex,
-    referencedNotes,
-    attachments,
-    imageAttachments,
-    msgListEl,
-    startThinkingTimer,
-    stopThinkingTimer,
-    scrollBottom,
-    syncSessionUrl,
-    startNew,
-    refreshSessions,
-  },
-)
-
-function send(): void {
-  void sendChat(TOP_K)
-}
-
-function openNote(noteId: number): void {
-  void router.push(`/notes/${noteId}`)
-}
+// ---------------- 存笔记(交互式:先出主题计划,再按用户选项生成) ----------------
 
 /** 阶段4(D2=B):把当前会话整理成 Markdown 笔记,落 notes_out/ 并提交入库 */
 async function saveAsNote(): Promise<void> {
@@ -843,11 +362,101 @@ async function executeNotePlan(req: SaveNoteRequest): Promise<void> {
   }
 }
 
+const { onPickerKeydown, onPickerInput, onSlashKeydown, slashMatches, updateSlash, executeSlash, closeNotePicker, pickNote, removeNoteRef } =
+  useSlashAndPicker({
+    input,
+    slashOpen,
+    slashActive,
+    notePicker,
+    pickerNotes,
+    pickerLoading,
+    referencedNotes,
+    saveAsNote,
+  })
+
+const { loadDraft, syncSessionUrl } = useChatDraft({
+  input,
+  currentSessionId,
+  notePicker,
+  slashOpen,
+  router,
+  route,
+})
+
+const { refreshSessions, startNew, openSession, onSessionRenamed, onSessionDeleted } = useChatSessions({
+  sessions,
+  currentSessionId,
+  messages,
+  errorText,
+  sending,
+  loadingSession,
+  msgListEl,
+  referencedNotes,
+  attachments,
+  imageAttachments,
+  cancelNotePlan,
+  loadDraft,
+  scrollBottom,
+  syncSessionUrl,
+})
+
+onBeforeUnmount(() => {
+  stopThinkingTimer()
+})
+
+onMounted(() => {
+  void refreshSessions()
+  // URL 带了 ?session=N → 直接恢复那个会话(草稿在 openSession 里恢复)
+  const sid = Number(route.query.session)
+  if (Number.isFinite(sid) && sid > 0) void openSession(sid)
+  else loadDraft() // 没指定会话 → 恢复新会话草稿
+})
+
+/**
+ * 发送一问:乐观上屏 → SSE 流式增量 → 结束/失败收尾。
+ *
+ * 逻辑整体住在 ``composables/useChatSend.ts``(2026-11-26 拆出):
+ * 它读写 16 个本页状态,拆组件会变成 16 个 prop 的管道,所以用 composable
+ * 共享同一份 ref。这里只留装配 —— 传入本页的 ref 与局部回调,
+ * 模板里的 ``@submit.prevent="send()"`` 保持不变。
+ */
+const { send: sendChat } = useChatSend({
+  input,
+  sending,
+  slashOpen,
+  errorText,
+  messages,
+  currentSessionId,
+  pendingModel,
+  streamingStarted,
+  agentStatus,
+  sentHistory,
+  historyIndex,
+  referencedNotes,
+  attachments,
+  imageAttachments,
+  msgListEl,
+  startThinkingTimer,
+  stopThinkingTimer,
+  scrollBottom,
+  syncSessionUrl,
+  startNew,
+  refreshSessions,
+})
+
+function send(): void {
+  void sendChat(TOP_K)
+}
+
+function openNote(noteId: number): void {
+  void router.push(`/notes/${noteId}`)
+}
+
 /** 库内出处跳笔记详情;联网出处开新窗口 */
 /**
  * 把 URL 显示成可读形式。
  *
- * 联网来源的地址里中文会被百分号编码(如 %E6%B8%AC%E8%A9%A6),直接显示就是乱码。
+ * 联网来源的地址里中文会被百分号编码(如 %E6%B8%AC%E8%AF%95),直接显示就是乱码。
  * 这里只用 decodeURI 还原可读字符;长度交给 CSS 截断(两行 + 省略号),
  * 完整地址挂在 title 上,鼠标悬停可见。
  *
@@ -897,6 +506,7 @@ function closeLightbox(): void {
   lightboxSrc.value = null
 }
 </script>
+
 
 <template>
   <section class="page qa-page">
