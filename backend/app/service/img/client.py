@@ -43,13 +43,20 @@ def _download(url: str, timeout: float) -> bytes:
 
 
 def generate_image(
-    base_url: str, api_key: str, model: str, prompt: str, *, timeout: float = IMG_TIMEOUT_SECONDS
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    *,
+    timeout: float = IMG_TIMEOUT_SECONDS,
+    size: str | None = None,
 ) -> bytes:
     """调生图端点,返回图片字节(调用方 store_media 落库)。
 
-    响应兼容两种形态:``data[0].b64_json``(主流)与 ``data[0].url``(部分网关只给
-    URL,再 GET 下载)。HTTP/网络/形态错误统一抛 ``ImageGenError`` 带可读原因——
-    生图失败绝不能炸回答,调用方(materialize)只拿原因写降级文案。
+    ``size`` 形如 ``"1024x1536"``(WxH 像素对,传了才进 payload;None=网关默认,
+    问答生图保持默认,封面传竖版)。响应兼容两种形态:``data[0].b64_json``(主流)
+    与 ``data[0].url``(部分网关只给 URL,再 GET 下载)。HTTP/网络/形态错误统一抛
+    ``ImageGenError`` 带可读原因——生图失败绝不能炸回答,调用方只拿原因写降级文案。
     """
     prompt = prompt.strip()[:MAX_PROMPT_CHARS]
     if not prompt:
@@ -63,6 +70,8 @@ def generate_image(
         "response_format": "b64_json",
         "watermark": False,
     }
+    if size:
+        payload["size"] = size
     try:
         data = _request_json(url, api_key, payload, timeout)
     except urllib.error.HTTPError as exc:

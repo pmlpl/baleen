@@ -26,6 +26,7 @@ from app.repo import Repos
 from app.service.chunk import ChunkResult, chunk
 from app.service.embed import EMBEDDING_MODEL, count_tokens, embed_passage
 from app.service.gate import judge as judge_g1
+from app.service.img.cover import generate_cover_for_note
 from app.service.llm import LLMClient
 from app.service.media import store_media, video_frame_resolver
 from app.service.parse import ParseResult, ParseStatus, parse_file
@@ -637,7 +638,7 @@ async def run_import_async(
             await session.commit()
             mark("embed", t)
 
-            return await _finish(
+            result = await _finish(
                 repos,
                 job_id,
                 result,
@@ -645,6 +646,23 @@ async def run_import_async(
                 session,
                 capture=_capture_info(result, path, sha, owner_id, worker, note_id),
             )
+
+            # ---- 封面(锦上添花,2026-11-29 封面批) ----
+            # 三条笔记创建路(文件导入/视频转笔记/QA 存笔记)全收口于上面的 note 段,
+            # 这里是唯一钩子:job 已 done,笔记立即可见;封面 ~20s 后落库,列表刷新可见。
+            # 未配置生图三件套 → 内部静默跳过;任何失败只留日志——绝不影响导入结果。
+            try:
+                await generate_cover_for_note(
+                    note_id=note_id,
+                    title=note_title,
+                    excerpt=(child_rows[0][1] if child_rows else "")[:300],
+                    session=session,
+                    owner_id=owner_id,
+                )
+            except Exception:  # noqa: BLE001 —— 双保险:generate_cover_for_note 内部已兜底
+                log.warning("封面钩子意外失败 note=%s", note_id, exc_info=True)
+
+            return result
 
         except Exception as exc:
             await session.rollback()

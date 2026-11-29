@@ -38,7 +38,12 @@ def test_generate_image_b64_response(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["payload"]["model"] == "gpt-image-1"
     assert seen["payload"]["response_format"] == "b64_json"
     assert seen["payload"]["watermark"] is False  # 显式关水印(SenseNova 网关不传=默认打)
+    assert "size" not in seen["payload"], "不传 size=网关默认(问答生图保持旧行为)"
     assert "柴犬" in seen["payload"]["prompt"]
+
+    # 传 size(封面批):竖版像素对必须原样进 payload
+    img_client.generate_image("https://x/v1", "k", "m", "p", size="1024x1536")
+    assert seen["payload"]["size"] == "1024x1536"
 
 
 def test_generate_image_url_response_downloads(monkeypatch: pytest.MonkeyPatch) -> None:

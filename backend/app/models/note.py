@@ -55,6 +55,8 @@ class Note(Base):
         ARRAY(Text), server_default=text("'{}'"), nullable=False
     )
     quality: Mapped[str | None] = mapped_column(Text)
+    # AI 封面图的 media key(0023,封面批):竖版生图统一画风;NULL=未生成,书架走 CSS 假封面
+    cover_key: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default="'active'", nullable=False)
     # 纸篓时间戳(0019):status='archived' 时记录移入时刻,30 天自动彻底删的计时起点。
     # 只对 archived 行有值 —— 所有查询本来就已经过滤 status='active',软删后自动不可见。

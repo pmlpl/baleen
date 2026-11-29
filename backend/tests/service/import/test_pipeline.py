@@ -621,3 +621,48 @@ class TestOrganizeFailurePaths:
                     assert any("已按原文入库" in r for r in (g2.reasons or []))
 
         asyncio.run(case())
+
+
+class TestCoverHook:
+    """封面批(2026-11-29):笔记创建后钩子必被调到;去重短路路径不重触发。"""
+
+    def test_hook_fires_once_and_dedupe_does_not_refire(
+        self, tmp_path, db_scope, fake_embed, fake_tokens, monkeypatch
+    ):
+        path = _write(tmp_path, "coverhook.md", "\n\n".join([_PARAGRAPH] * 4))
+        fired: list[dict] = []
+
+        async def fake_cover(**kwargs):
+            fired.append(kwargs)
+            return None
+
+        # 只换钩子本体:resolve/生成链不碰,证明的是「管线真的会调它」
+        monkeypatch.setattr("app.service.imports.pipeline.generate_cover_for_note", fake_cover)
+
+        async def case():
+            async with db_scope() as factory:
+                result = await run_import_async(
+                    path,
+                    no_llm=True,
+                    session_factory=factory,
+                    embed_func=fake_embed,
+                    token_counter=fake_tokens,
+                    client=_RoutingLLM(),
+                )
+                assert result.note_id is not None
+                assert len(fired) == 1, "新笔记创建后钩子必须调且只调一次"
+                assert fired[0]["note_id"] == result.note_id
+                assert fired[0]["title"], "钩子必须拿到标题(封面「画什么」靠它)"
+                # 同文件再导:sha 去重短路提前返回,不重过 note 段,钩子不重触发
+                result2 = await run_import_async(
+                    path,
+                    no_llm=True,
+                    session_factory=factory,
+                    embed_func=fake_embed,
+                    token_counter=fake_tokens,
+                    client=_RoutingLLM(),
+                )
+                assert result2.deduped is True
+                assert len(fired) == 1, "去重路径绝不能再烧一张封面钱"
+
+        asyncio.run(case())

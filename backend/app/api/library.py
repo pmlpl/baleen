@@ -70,6 +70,7 @@ class NoteListItem(BaseModel):
     lang: str | None
     tags: list[str]
     quality: str | None
+    cover_key: str | None = None  # 封面批(0023):AI 封面 media key;None=CSS 假封面
     status: str
     source_id: int | None
     chunk_count: int  # 父块数(section 数),不是子块
@@ -125,6 +126,7 @@ class NoteDetailOut(BaseModel):
     lang: str | None
     tags: list[str]
     quality: str | None
+    cover_key: str | None = None  # 封面批(0023):同 NoteListItem
     status: str
     source_id: int | None
     markdown: str | None
@@ -276,6 +278,7 @@ async def list_notes(
             lang=note.lang,
             tags=list(note.tags or []),
             quality=note.quality,
+            cover_key=note.cover_key,
             status=note.status,
             source_id=note.source_id,
             chunk_count=counts.get(note.id, 0),
@@ -365,6 +368,7 @@ async def get_note_detail(
         lang=note.lang,
         tags=list(note.tags or []),
         quality=note.quality,
+        cover_key=note.cover_key,
         status=note.status,
         source_id=note.source_id,
         markdown=doc_to_markdown(note.doc),

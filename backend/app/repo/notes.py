@@ -137,6 +137,15 @@ class NotesRepo(Repo):
                 .values(**values)
             )
 
+    async def set_cover(self, note_id: int, key: str) -> None:
+        """写封面 media key(封面批)。独立于 update:那里 ``v is not None`` 过滤
+        会挡住一切 None 值写入,而封面语义就是「新值覆盖,失败不覆盖」不走 None。"""
+        await self.session.execute(
+            update(Note)
+            .where(Note.id == note_id, Note.owner_id == self.owner_id)
+            .values(cover_key=key)
+        )
+
     async def delete_active(self, note_id: int) -> bool:
         """硬删一篇 active 笔记,返回是否真删了(不存在/已归档 = False,404 口径同详情)。
 

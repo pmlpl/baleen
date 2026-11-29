@@ -47,6 +47,7 @@ NOTE_ITEM_FIELDS = {
     "lang",
     "tags",
     "quality",
+    "cover_key",  # 封面批(0023):AI 封面 media key;None=CSS 假封面
     "status",
     "source_id",
     "chunk_count",
@@ -58,6 +59,7 @@ NOTE_DETAIL_FIELDS = {
     "lang",
     "tags",
     "quality",
+    "cover_key",  # 封面批(0023)
     "status",
     "source_id",
     "markdown",
