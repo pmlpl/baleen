@@ -945,16 +945,18 @@ function onShelfDrop(event: DragEvent): void {
   display: none;
 }
 
-/* 画面上底部信息行直接压在图上看不清 → 垫一层自下而上的墨色纱 */
+/* 画面上底部信息行直接压在图上看不清 → 垫一层自下而上的墨色纱
+   (首版 0.55 全员目检不够:亮画面上白字几乎融进背景,加深到 0.78 + 文字投影) */
 .book-cover--art .book-foot {
-  padding: 10px 4px 4px;
+  padding: 14px 4px 4px;
   border-radius: 0 0 9px 10px;
-  background: linear-gradient(180deg, transparent, rgba(38, 34, 28, 0.55));
-  color: rgba(255, 252, 244, 0.92);
+  background: linear-gradient(180deg, transparent, rgba(30, 27, 22, 0.78));
+  color: rgba(255, 252, 244, 0.95);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 .book-cover--art .book-tags {
-  color: rgba(255, 252, 244, 0.78);
+  color: rgba(255, 252, 244, 0.82);
 }
 
 /* 抽书:悬停时上浮 + 一丝逆时针轻旋,像从架上抽出一格 */
