@@ -939,6 +939,12 @@ function onShelfDrop(event: DragEvent): void {
   object-position: center;
 }
 
+/* 有真封面时隐藏 id 取模的书脊色条:它按 note.id 随机取色,与画面不搭
+   (打样目检实锤:棕色条贴在深色水墨上像贴错的边);画面自己就是封面 */
+.book-cover--art .book-spine {
+  display: none;
+}
+
 /* 画面上底部信息行直接压在图上看不清 → 垫一层自下而上的墨色纱 */
 .book-cover--art .book-foot {
   padding: 10px 4px 4px;
