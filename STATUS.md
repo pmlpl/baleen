@@ -51,7 +51,7 @@
 | 2026-11-23 | 联网搜索两级链 | Tavily 任何失败自动降级 DeepSeek Search，降级留痕 | 680 |
 | 2026-11-23 | 负例集创建批 | 负例 8→25 条，preflight v2 三段式 | 668 |
 
-测试基线 **733 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
+测试基线 **743 passed**（+1 xfailed）。每批完整交付说明 → `backend/delivery/`（2026-11 月见 `2026-11.md`）；更早基线轨迹见该文件交付块。
 
 **backlog #1/#3/#6 全部落地(2026-11-19 深夜续)**：#3 渲染回归探针 35 断言(探针当天抓出 `looksLikeCode` 把 `**粗体**` 开头段落吞成代码的真缺陷,400 父块对拍只 4 处变化全是修复)+ g2_eval 视觉通道修复(9 条 G0 假缺口)+ #6 帧选择评测(16 条题集,首跑 5 FAIL 全对应主人裁决)+ #1 驳回样本筛选工具(发现一个三方标注分歧待裁决)
 
@@ -62,7 +62,7 @@
 | **G0 解析** | `app/service/parse/` | ✅ 8 格式(.csv v14 起) + txt 直通；35 样本 smoke 通过 |
 | **数据模型** | `app/models/`、`alembic/versions/0002_*` | ✅ 6 表 + `halfvec(1024)` + HNSW + trgm GIN |
 | **切块** | `app/service/chunk/` | ✅ 同节内合并；真实笔记 in_range 64%–100% |
-| **向量化** | `app/service/embed/` | ✅ torch 2.14.1+cu126，cuda 52 items/s |
+| **向量化** | `app/service/embed/` | ✅ Qwen3-Embedding-0.6B（1024 维多语言，2026-11-29 换装，旧 bge 行留库不参与检索）；torch 2.14.1+cu126，1752 子块 25s |
 | **G1 价值闸** | `app/service/gate/g1.py` | ✅ 真实样本**误拒率 0/15 = 0.0%** |
 | **G2 归属闸** | `app/service/gate/g2.py` | ✅ H-批2 + 线 J 政策修正；eval 系统用（pipeline 改用 organizer，见下） |
 | **AI 笔记整理（v21）** | `app/service/rewrite/organizer.py` + `pipeline.py` | ✅ 替代 G2+outline：LLM 读 note-format.md 契约重写 markdown（补标题/去噪/组织结构）；无可整理→不入库；LLM 异常→降级原文入库；没配 key 不允许上传；**organizer 重写后首 H1 回写 notes.title(`_title` 去编号),不再卡在原文派生值——修视频导入用平台文案当标题的 blob(4986 已修)**；**预算自适应(v22):去掉过时硬编码(PROMPT_TOKEN_BUDGET=6000/llm_max_output_tokens=8192)→ app_settings 加 llm_context_tokens/llm_max_output_tokens(用户填,没填默认全文喂不截断+131072 输出兜底),修长视频/长文档导入正文被截到几千字** |
@@ -86,7 +86,7 @@
 | **mermaid 截断根因 #2** | `frontend/src/utils/mermaid.ts` | ✅ v12 给顶点标签钳 max-width≈120px + fastdom 异步竞态;`wrappingWidth:500` 修复,主人真实会话 10 标签零裁切(d9ba566) |
 | **笔记自编辑** | `app/service/notes_edit.py` + `PUT /api/notes/{id}` + NoteView 编辑模式 | ✅ 标题/markdown 编辑;内容编辑重建切块+向量(同事务);不跑 LLM、回填不覆写;图片块禁改正文;GET 详情 markdown 改 doc 现场序列化 |
 | **markdown 死列删除(0010)** | `alembic/versions/0010_*` | ✅ 从未生成过、全表 null,主人拍板删;dev 库已应用+往返验证;API 字段(doc 现场序列化)不受影响 |
-| **启动预热嵌入模型** | `app/main.py` + `EMBED_WARMUP_ON_STARTUP` | ✅ 后台线程启动即加载 bge,消除重启后第一问 3~8s 冷启动;真机实证自动加载;测试用例显式关掉 |
+| **启动预热嵌入模型** | `app/main.py` + `EMBED_WARMUP_ON_STARTUP` | ✅ 后台线程启动即加载嵌入模型(现 Qwen3),消除重启后第一问 3~8s 冷启动;真机实证自动加载;测试用例显式关掉 |
 | **图片视觉理解(ADR 0006)** | `app/service/parse/vision.py` + `parse_file(client=)` + qa.py `_load_hit_images` | ✅ 导入时视觉模型转写 Markdown 进流水线(降级 no_text_expected);问答命中图片来源笔记回传原图(≤2 张),流式 meta 加 `images_attached`;e2e 全通:识别→G1/G2 accept→检索→看着答 |
 | **NoteView mermaid** | `frontend/src/views/NoteView.vue` | ✅ 阅读页 mermaid 代码块渲染成图(mermaid 感知启发式 + renderMermaidIn,失败退化代码块);截图实证 |
 | ~~worker LLM 配置统一~~ | — | ✅ 核实早已实现(import_file/summarize 都走 resolve_llm_config),悬账销账 |
@@ -115,7 +115,7 @@
 ### 测试基线
 
 ```
-cd backend && uv run pytest -q     →  733 passed, 1 xfailed（2026-11-28 帧筛选判定升级批实测;730+3[硬规则prompt/跨帧记忆/双哈希去重];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
+cd backend && uv run pytest -q     →  743 passed, 1 xfailed（2026-11-28 断流 LLMError 批实测;730→736[demo 围栏+3 prompt 测]→743[断流带因上抛+7];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
 ```
 
 基线轨迹：37 → 62 → 77 → 87 → 90 → 109 → 118 → 139（线 M）→ 176（线 Q 批1-8）
