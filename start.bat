@@ -2,7 +2,9 @@
 REM ===== baleen one-click startup =====
 REM Order matters: docker (db+redis) -> worker -> API -> wait until healthy -> frontend.
 REM Frontend talks to the API on first paint, so it must start last.
-REM Close each window to stop that service. Re-run is safe (idempotent).
+REM To stop everything use stop.bat. X-ing a window is NOT reliable: the real
+REM worker processes (multiprocessing spawn) keep running as orphans.
+REM Re-running this script ADDS a second set (only the docker step is idempotent).
 setlocal
 
 echo [1/4] Starting database and Redis...
@@ -61,6 +63,9 @@ echo   API    = http://127.0.0.1:8000/docs
 echo   web    = http://localhost:5173
 echo.
 echo Notes:
+echo   - To stop: run stop.bat. Do NOT rely on X-ing windows (orphan processes
+echo     survive and hold the port/queue). Do NOT re-run start.bat to "restart"
+echo     - it stacks a second set of services.
 echo   - First run is slow: bge model loads on first import, API warms up.
 echo   - The web window may print its port after the API window is ready.
 pause
