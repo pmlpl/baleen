@@ -302,12 +302,12 @@ rewrite 之后加格式校验」的环节，实际代码里从未实现。这类
 | 活文档 | 上次对码日期 | 备注 |
 |---|---|---|
 | `docs/note-format.md` | 2026-11-30 | **遗留已清**：§7「rewrite 后加格式校验」确认从未实现 → 改成现状表+不做二次校验的取舍说明；附录 §2 编号/H1H4H5 改标「主链路=organizer.renumber_headings_in_blocks / outline 仅回填脚本 / 主链路不判」；§3 已补 mindmap/html/img 与图片 src 三形态 |
-| `docs/api.md` | 2026-11-30 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在 | 每批改端点必更；变更记录是历史事实，不回改 |
-| `docs/glossary.md` | 2026-11-30 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致 | 本次对码抓出两处真漂移已修：organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项） |
+| `docs/api.md` | 2026-11-30 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在。每批改端点必更 |
+| `docs/glossary.md` | 2026-11-30 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致。历史：对码曾抓出 organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项），已修 |
 | `AGENTS.md` | 2026-11-29 | |
 | `STATUS.md` | 2026-11-29 | 每批必更 |
-| `NAVIGATION.md` | 2026-11-30 | 对码修正：自证测试数 25→29（以 pytest --collect-only 为准） | |
-| `README.md` | 2026-11-30 | 对码修正：输出格式补 ```mindmap（原按库名写 markmap 易误解围栏名）与 ```img 生图 | |
+| `NAVIGATION.md` | 2026-11-30 | 对码修正：自证测试数 25→29（以 pytest --collect-only 为准） |
+| `README.md` | 2026-11-30 | 对码修正：输出格式补 ```mindmap（原按库名写 markmap 易误解围栏名）与 ```img 生图 |
 | `docs/deployment-checklist.md` | 2026-11-26 | 未公网部署，暂不对码 |
 | `HANDOFF.md` | 2026-11-29 | 线间交接台，随用随更 |
 
