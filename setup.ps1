@@ -1,0 +1,138 @@
+﻿# baleen 一键配置(换电脑/新机器用)。setup.bat 双击入口,实现在这里。
+#
+# 做什么: 检查前置(uv/node/pnpm/docker)→ 建 .env → uv sync(主venv,Python由uv管理)
+#         → 建 .venv-asr(qwen-asr+torch cu126)→ pnpm install → docker compose up -d
+#         → alembic upgrade head(带 PG 就绪重试)。
+# 不自动做(需人工,脚本会提示): 装 Node/pnpm/Docker、放 models/(4.8GB)、.env 的 LLM key、
+#         注册首个账号、设置页配 LLM key。
+#
+# 用法:
+#   powershell -ExecutionPolicy Bypass -File setup.ps1           # 全自动配置
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 -Dry     # 只列将做什么,不动手
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 -SkipDocker  # 已有 PG/Redis,不起容器
+param(
+    [switch]$Dry,
+    [switch]$SkipDocker
+)
+
+$ErrorActionPreference = 'Continue'
+$root = $PSScriptRoot
+$backend = Join-Path $root 'backend'
+$frontend = Join-Path $root 'frontend'
+$modelsRoot = Join-Path (Split-Path $root -Parent) 'models'
+$models = @('Qwen3-Embedding-0.6B', 'Qwen3-ASR-0.6B', 'Qwen3-ForcedAligner-0.6B')
+
+function Say([string]$m) { Write-Host "[setup] $m" }
+function Have([string]$exe) { return [bool](Get-Command $exe -ErrorAction SilentlyContinue) }
+
+Say "baleen 一键配置"
+Say "仓库根: $root"
+
+# ---------- 1. 前置检查 ----------
+$missing = @()
+if (-not (Have 'uv')) { $missing += 'uv' }
+if (-not (Have 'node')) { $missing += 'node' }
+if (-not (Have 'pnpm')) { $missing += 'pnpm' }
+if (-not (Have 'docker')) { $missing += 'docker' }
+
+if ($missing.Count -gt 0) {
+    Say ("缺少前置: " + ($missing -join ', '))
+    foreach ($m in $missing) {
+        switch ($m) {
+            'uv'     { Say "  uv     → winget install astral-sh.uv  (或 https://docs.astral.sh/uv/ 一键脚本)" }
+            'node'   { Say "  node   → winget install OpenJS.NodeJS.LTS  (装完重开终端)" }
+            'pnpm'   { Say "  pnpm   → corepack enable  (或 npm i -g pnpm)" }
+            'docker' { Say "  docker → winget install Docker.DockerDesktop  (装完启动 Docker Desktop 一次)" }
+        }
+    }
+    Say "装完重跑本脚本。Python 不用装 —— uv 会自动管理 3.13。"
+} else {
+    Say "前置 OK: uv / node / pnpm / docker 都在。"
+}
+
+# ---------- 2. 模型检查 ----------
+$missM = @($models | Where-Object { -not (Test-Path (Join-Path $modelsRoot $_)) })
+if ($missM.Count -gt 0) {
+    Say ("模型缺: " + ($missM -join ', '))
+    Say "  放到: $modelsRoot  (从原来电脑拷,或重新下载)"
+    Say "  缺模型只影响视频转写; 文档导入不受影响。"
+} else {
+    Say "模型 OK: $modelsRoot 下三个都在。"
+}
+
+# ---------- 3. .env ----------
+$envPath = Join-Path $root '.env'
+if (-not (Test-Path $envPath)) {
+    Say ".env 不存在 → 从 .env.example 复制"
+    if (-not $Dry) {
+        Copy-Item (Join-Path $root '.env.example') $envPath -Force
+    }
+    Say "  之后记得编辑 .env: LLM 网关/API Key, 以及 EMBEDDING_MODEL_PATH/ASR_*(若模型不在默认位)"
+} else {
+    Say ".env 已存在,跳过。"
+}
+
+# ---------- 4-8. 主体(前置齐全才跑) ----------
+if ($missing.Count -gt 0) {
+    Say "前置不全,跳过安装步骤(装完重跑)。"
+} else {
+    Push-Location $backend
+    try {
+        Say "uv sync (主 venv; Python 由 uv 自动管理)…"
+        if (-not $Dry) { uv sync }
+
+        $asrPy = Join-Path $backend '.venv-asr\Scripts\python.exe'
+        if (Test-Path $asrPy) {
+            Say ".venv-asr 已存在,跳过。"
+        } else {
+            Say "建 .venv-asr (qwen-asr + torch cu126, 下载约 2.5GB, 需几分钟)…"
+            if (-not $Dry) {
+                uv venv .venv-asr --python 3.13
+                uv pip install --python .venv-asr/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr
+            }
+        }
+    } finally { Pop-Location }
+
+    Push-Location $frontend
+    try {
+        Say "pnpm install (前端依赖)…"
+        if (-not $Dry) { pnpm install }
+    } finally { Pop-Location }
+
+    if (-not $SkipDocker) {
+        Push-Location $root
+        try {
+            Say "docker compose up -d (PostgreSQL + Redis)…"
+            if (-not $Dry) { docker compose up -d }
+        } finally { Pop-Location }
+    } else {
+        Say "-SkipDocker: 不起容器(自行准备 PG/Redis, 并确认 .env 的 DATABASE_URL/REDIS_URL)。"
+    }
+
+    Push-Location $backend
+    try {
+        # docker compose up -d 是异步的,PG 可能要几秒才就绪;alembic 重试几次
+        Say "alembic upgrade head (数据库迁移)…"
+        if (-not $Dry) {
+            $done = $false
+            for ($i = 1; $i -le 5 -and -not $done; $i++) {
+                uv run alembic upgrade head *> $null
+                if ($LASTEXITCODE -eq 0) { $done = $true }
+                else {
+                    Say "  迁移失败(第 $i/5 次),PG 可能未就绪,3 秒后重试…"
+                    Start-Sleep -Seconds 3
+                }
+            }
+            if (-not $done) { Say "  ⚠️ alembic 仍未成功,检查 Docker 的 db 容器是否起来,再手动: cd backend; uv run alembic upgrade head" }
+        }
+    } finally { Pop-Location }
+}
+
+# ---------- 9. 收尾 ----------
+Say ""
+Say "配置阶段完成。接下来(需人工):"
+Say "  1) 编辑 .env 配好 LLM 网关/API Key (不配无法导入)"
+Say "  2) 双击 start.bat  (自动起 db+worker+API+前端)"
+Say "  3) 浏览器开 http://localhost:5173 , 注册第一个账号(必须是你自己)"
+Say "  4) 设置页填 LLM API Key"
+if ($Dry) { Say "  (本次 -Dry: 只列未做)" }
