@@ -1,0 +1,17 @@
+{
+ "model": "qwen3-asr-0.6b + forced-aligner-0.6b coload",
+ "clips": 40,
+ "audio_seconds": 428.9,
+ "load_seconds": 3.67,
+ "infer_seconds": 13.88,
+ "speed_x_realtime": 30.91,
+ "cer_mean": 6.59,
+ "peak_vram_torch_mb": 4098,
+ "smi_after_infer": [
+  5389,
+  606
+ ],
+ "ts_ok": 40,
+ "ts_bad": [],
+ "mono_bad": []
+}

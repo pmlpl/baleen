@@ -1,0 +1,14 @@
+{
+ "model": "qwen3-asr-0.6b + aligner coload LONG",
+ "chunks": 8,
+ "chunk_sec": 30.0,
+ "batch": 4,
+ "audio_seconds": 240.0,
+ "infer_seconds": 8.05,
+ "speed_x_realtime": 29.81,
+ "peak_vram_torch_mb": 4150,
+ "smi_after_infer": [
+  5226,
+  769
+ ]
+}

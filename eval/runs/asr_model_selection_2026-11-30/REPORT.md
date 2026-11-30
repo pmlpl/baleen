@@ -215,14 +215,23 @@ python scripts/rescore_numerals.py
 | `results/fun_cuda.json` | Fun-ASR-Nano |
 | `results/para_cuda.json` | Paraformer-Large |
 | `results/sv_cuda.json` / `sv_cpu.json` | SenseVoice-Small GPU / CPU |
-| `scripts/` | 全部基准脚本（bench*.py）+ CER 实现 + 数字归一 |
+| `results/coload/`（8 份） | 接入批共载/长块显存矩阵（`test_coload*.py` 产物，含 180s 必炸实证） |
+| `scripts/` | 全部基准脚本（bench*.py）+ CER 实现 + 数字归一 + 共载测试（test_coload*.py） |
 | `samples/fleurs_zh_refs.json` | 40 条参考文本与时长（音频未入库） |
 
 ---
 
-## 8. 待接入
+## 8. 接入落地（2026-11-30 完成）
 
-本报告只完成**选型**，**尚未修改生产代码**。
-生产接入点：`backend/app/service/video_extractor.py`（当前 `WHISPER_MODEL = "large-v3-turbo"`，
-`WhisperModel(local_dir, device="cuda", compute_type="float16")`）。
-接入需解决：独立 venv 的依赖隔离、与 embedding 模型的显存共存、`language=None` 自动检测的替代方案。
+本报告初版只完成选型；当天接入批已落地生产（提交 `11ef6d7`）：
+
+- **架构**：`backend/.venv-asr` 独立 venv + `app/service/asr_bridge.py` 子进程桥 +
+  `asr_worker.py` CLI（结果走 UTF-8 文件；nagisa/dynet 不认中文路径→朴素 stub）。
+- **显存**：见 §2 长块矩阵——30s×bs4 定档，`ASR_AUDIO_PER_BATCH_S=120` 自适应批量。
+- **时间戳**：ForcedAligner 逐字 → `build_segments` 句段回映射（标点保留）。
+- **端到端**（抖音 Kubernetes 教学视频 1005s 重导）：转写 96s（≈10.5× 含加载）、
+  LLM 自校正 24/24 全中零漏、16 图按时间戳对章正确、笔记 8 章/69 chunks 落库。
+  同视频 turbo 版校正 15 处——**英文专名两引擎同病**（kubectl→kube control、
+  NodePort→no port），Qwen 优势在中文同音字（滑错 1 处 vs turbo 4 处）；
+  **LLM 自校正在新引擎下依然必需**。
+- turbo 权重已删（1.5G）；`faster-whisper` 包留 pyproject 未动（依赖变更须主人确认）。
