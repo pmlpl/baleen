@@ -234,4 +234,4 @@ python scripts/rescore_numerals.py
   同视频 turbo 版校正 15 处——**英文专名两引擎同病**（kubectl→kube control、
   NodePort→no port），Qwen 优势在中文同音字（滑错 1 处 vs turbo 4 处）；
   **LLM 自校正在新引擎下依然必需**。
-- turbo 权重已删（1.5G）；`faster-whisper` 包留 pyproject 未动（依赖变更须主人确认）。
+- turbo 权重与 `faster-whisper` 包均已删（主人确认;连带 ctranslate2 与主 venv 里 36 个基准漏装野包）。
