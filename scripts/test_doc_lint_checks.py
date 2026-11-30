@@ -353,3 +353,50 @@ def test_change_coupling_goes_green_after_reviewing_today(monkeypatch):
     monkeypatch.setattr(mod, "_review_ledger", lambda: dict.fromkeys(mod.COUPLED_DOCS, today))
     mod.check_doc_change_coupling()
     assert _levels(mod, "改动耦合") == ["INFO"], _msg(mod, "改动耦合")
+
+
+def test_negated_missing_ref_is_not_broken(monkeypatch):
+    """文档明说「不存在/已删除」的引用 → 不算断裂(提及一个不存在的文件
+    本身就是文档的正确内容,比如「docs/architecture.md 不存在,别去找」)。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text + "\n\n注意:`docs/architecture.md` **不存在,别去找**。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "ERROR" not in _levels(mod, "文档引用"), _msg(mod, "文档引用")
+
+
+def test_plain_missing_ref_still_errors(monkeypatch):
+    """没有否定词的缺失引用仍然必须报 ERROR(别把豁免做成后门)。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def fake_read(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            # 用 .py 触发「文件+符号」配对(配对正则只认 py/ts/vue)
+            return (
+                text
+                + "\n\n规则见 `app/service/guideline_helpers.py` 的 "
+                + "`renumber_headings_in_blocks`。\n"
+            )
+        return text
+
+    monkeypatch.setattr(mod, "read", fake_read)
+    mod.check_doc_code_refs()
+    assert "ERROR" in _levels(mod, "文档引用"), _msg(mod, "文档引用")
+    assert "guideline_helpers.py" in _msg(mod, "文档引用")
+
+
+def test_negation_words_cover_retired_history():
+    """历史变更记录里的「删 `charter.md`」「`charter.md` 退役」也要能豁免。"""
+    mod = _load_lint()
+    text = "① 删 `charter.md`（charter 已问卷化存 DB）；`charter.md` 退役 + 引用清理"
+    assert mod._negated_ref(text, "charter.md") is True
+    assert mod._negated_ref("cat charter.md content", "charter.md") is False

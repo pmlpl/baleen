@@ -250,13 +250,17 @@ def check_links() -> None:
     names = _name_index()
     broken: list[str] = []
     for rel in candidates:
-        for m in PATH_RE.finditer(read(rel)):
+        text = read(rel)
+        for m in PATH_RE.finditer(text):
             ref = m.group(1)
             if ref.startswith(("http", "..")) or "{" in ref:
                 continue
             if (ROOT / ref).exists() or (ROOT / rel).parent.joinpath(ref).exists():
                 continue
             if Path(ref).name in names:
+                continue
+            # 与 check_doc_code_refs 同判据:文档明说「不存在/已删除/别去找」是有意记载
+            if _negated_ref(text, ref):
                 continue
             broken.append(f"{rel} → {ref}")
 
@@ -533,6 +537,23 @@ def _resolve_ref(ref: str) -> tuple[Path | None, str]:
     return None, ref
 
 
+_NEGATION_WORDS = ("不存在", "已删除", "已删", "已退役", "别去找", "不再存在", "已移除", "退役")
+
+
+def _negated_ref(text: str, ref: str) -> bool:
+    """引用附近有否定词 → 文档是在说「这个东西没有/已经删了」,不算断裂链接。
+
+    为什么需要:历史变更记录会写「删 `charter.md`」,AGENTS 新会话清单会写
+    「`docs/architecture.md` 不存在,别去找」——这类**提及一个不存在的文件本身就是
+    文档的正确内容**,当成断裂会逼人删掉必要的告警(2026-11-30 实测 4 条假阳)。
+    """
+    for m in re.finditer(re.escape(ref), text):
+        window = text[max(0, m.start() - 60) : m.end() + 60]
+        if any(w in window for w in _NEGATION_WORDS):
+            return True
+    return False
+
+
 def check_doc_code_refs() -> None:
     """活文档里点名的代码文件/符号必须真的还存在、且还在文档说的那个文件里。"""
     if not LIVING_DOCS:
@@ -555,6 +576,8 @@ def check_doc_code_refs() -> None:
                 continue  # 有意不进 git 的探针区产物
             target, resolved = _resolve_ref(ref)
             if target is None:
+                if _negated_ref(text, ref):
+                    continue  # 文档明说「不存在/已删/已退役」→ 是有意的历史/告警记载
                 broken_file.append(f"{rel} → {ref}")
                 continue
             # 文件在 → 再查它是否真的提供文档点名的那几个符号

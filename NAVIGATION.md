@@ -47,5 +47,5 @@
 ## 维护工具（脚本，非文档）
 
 - `scripts/doc_lint.py` — 文档一致性检查（交付前必跑，0 ERROR）。14 项检查，其中**四条防漂移闸**（2026-11-29 加）：①活文档引用的文件/符号是否还存活、职责是否已搬走；②prompt 教模型的产品围栏是否都在 `docs/note-format.md` 登记；③活文档对码台账是否超期；④**改动耦合**——你改了某文件、某份契约文档正描述着它时就点名提醒（把「记得复核」变成「不做就报出来」）
-- `scripts/test_doc_lint_checks.py` — 上述四条闸的**自证测试**（25 条）（注入假漂移必须报红 + 干净状态必须报绿）。闸自己不测等于没通电；CI 与 pre-commit 都跑
+- `scripts/test_doc_lint_checks.py` — 上述四条闸的**自证测试**（**29 条**，口径=`pytest --collect-only`）（注入假漂移必须报红 + 干净状态必须报绿）。闸自己不测等于没通电；CI 与 pre-commit 都跑
 - `scripts/doc_backfill.py` — 从 git log 生成待填交付块骨架
