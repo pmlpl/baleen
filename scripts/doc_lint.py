@@ -111,6 +111,15 @@ def check_test_baseline() -> None:
         )
 
     base = max(truth)
+    # CI 摘要门是基线的**第三处声明**(2026-11-30 CI 报错后补:workflow grep 的数字
+    # 在文档对码范围外,不同步 = 下一次 push 必红,本批刚踩过这个静默缺口)
+    wf_grep = re.search(r'grep -qE "\^(\d+) passed', read(".github/workflows/ci.yml"))
+    if wf_grep is not None and int(wf_grep.group(1)) != base:
+        add(
+            ERROR,
+            "测试基线",
+            f"CI workflow grep 门是 {wf_grep.group(1)}，STATUS 是 {base}（动测试的批次必须双处同步）",
+        )
     compared = 0
     for rel, nums in found.items():
         if rel == "STATUS.md":

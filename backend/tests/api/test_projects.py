@@ -51,7 +51,9 @@ def test_create_list_delete_roundtrip(env: SimpleNamespace, tmp_path) -> None:
     """添加(路径归一化)→ 列表 → 删除;同一目录不许重复添加。"""
     root = str(tmp_path / "proj")
     (tmp_path / "proj").mkdir()  # 目录必须真在(后端按 os.path.isdir 校验)
-    created = env.client.post("/api/projects", json={"name": "测试项目", "root": root + "\\"})
+    # 尾分隔符归一化用 os.sep:Windows 上 "\" 和 Linux 上 "/" 才会被 normpath 剥掉
+    # (硬写 "\\" 在 Linux 是文件名的一部分,isdir=False=422——CI 抓到的跨平台假设)
+    created = env.client.post("/api/projects", json={"name": "测试项目", "root": root + os.sep})
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["name"] == "测试项目"
@@ -70,11 +72,14 @@ def test_create_list_delete_roundtrip(env: SimpleNamespace, tmp_path) -> None:
 
 
 def test_create_rejects_missing_directory(env: SimpleNamespace, tmp_path) -> None:
-    """目录不存在 → 422 中文原因,不落库(不复制文件,路径必须真在)。"""
+    """目录不存在 → 422 中文原因,不落库。只断「幽灵不在库里」,不断全库空——
+    开发库里有主人的真实项目(2026-11-30 主人真的加了 learn-claude-code),
+    「列表恰好为空」是靠巧合绿的(测试不许靠开发库恰好干净/恰好脏)。"""
     resp = env.client.post("/api/projects", json={"name": "幽灵", "root": str(tmp_path / "nope")})
     assert resp.status_code == 422
     assert "目录不存在" in resp.json()["detail"]
-    assert env.client.get("/api/projects").json() == []
+    names = [p["name"] for p in env.client.get("/api/projects").json()]
+    assert "幽灵" not in names
 
 
 def test_llm_content_cannot_carry_project_tree(env: SimpleNamespace, tmp_path) -> None:

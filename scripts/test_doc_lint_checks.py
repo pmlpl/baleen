@@ -400,3 +400,38 @@ def test_negation_words_cover_retired_history():
     text = "① 删 `charter.md`（charter 已问卷化存 DB）；`charter.md` 退役 + 引用清理"
     assert mod._negated_ref(text, "charter.md") is True
     assert mod._negated_ref("cat charter.md content", "charter.md") is False
+
+
+# ------------------------------------------------------ 闸⑥ CI workflow 基线同步
+# 2026-11-30 补(当天 CI 报错后):pytest 摘要门的 grep 数字是基线的第三处声明,
+# 在文档对码范围外——不同步 = 下一次 push 必红,只能靠这条闸抓。
+
+
+def test_baseline_sync_green_on_current_repo():
+    """干净仓库:STATUS 基线与 CI workflow grep 门同数,不报 ERROR。"""
+    mod = _load_lint()
+    mod.check_test_baseline()
+    assert "ERROR" not in _levels(mod, "测试基线"), _msg(mod, "测试基线")
+
+
+def test_baseline_sync_red_when_workflow_grep_drifts(monkeypatch):
+    """把 workflow grep 的数字改歪 → 必须 ERROR 点名双处同步(本批刚踩的坑)。"""
+    import re as _re
+
+    mod = _load_lint()
+    real = mod.read
+
+    def wrong_wf(rel: str) -> str:
+        text = real(rel)
+        if rel == ".github/workflows/ci.yml":
+            return _re.sub(
+                r'grep -qE "\^(\d+) passed',
+                lambda m: f'grep -qE "^{int(m.group(1)) + 1} passed',
+                text,
+            )
+        return text
+
+    monkeypatch.setattr(mod, "read", wrong_wf)
+    mod.check_test_baseline()
+    assert "ERROR" in _levels(mod, "测试基线")
+    assert "双处同步" in _msg(mod, "测试基线")
