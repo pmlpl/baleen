@@ -457,8 +457,11 @@ textarea:focus-visible {
 
 /* ---------- 动效偏好 ----------
  * 系统开了「减少动态效果」就把位移/缩放类动画关掉,只保留透明度变化。
- * 涉及:飞纸入篓、拖书虚影、题签 hover 滚动、纸篓接纸弹跳、纸篓弹窗入场、
- * 书卡上浮与轻旋、按钮 hover 位移。状态变化本身不受影响(仍会显示最终结果)。 */
+ * 涉及:飞纸入篓、拖书虚影、纸篓接纸弹跳、纸篓弹窗入场、
+ * 书卡上浮与轻旋、按钮 hover 位移。状态变化本身不受影响(仍会显示最终结果)。
+ * 例外:题签 hover 滚动(2026-11-30 主人报障恢复)——它不是装饰动效,是「读全
+ * 被截断标题」的功能滚动,且 hover 才动(用户主动触发,非自动播放);reduce
+ * 用户同样需要看全长书名,特异性压过上面的通配 !important。 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -467,6 +470,11 @@ textarea:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .book-title--overflow:hover .book-title-text {
+    animation-duration: var(--title-scroll-dur, 6s) !important;
+    animation-iteration-count: infinite !important;
   }
 }
 
