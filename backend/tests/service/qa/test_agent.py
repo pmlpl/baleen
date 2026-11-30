@@ -851,6 +851,19 @@ class TestProjectTools:
         assert result is not None
         assert result.meta["agent"]["tool_calls"]["grep_code"] == 1
 
+    def test_project_mode_budget_bump(self, tmp_path):
+        """项目模式预算上浮(2026-11-30 真机 e2e 教训):deepseek-flash 一轮会并发读
+        十几个文件,默认 6 步/120s 首问就耗尽 → 回落决策树 = 项目上下文整个丢掉。
+        8 轮工具调用后仍要能出答案(默认预算 6 步必回落)。"""
+        (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+        responses = [(200, _tool_body_args("read_file", {"path": "a.py"})) for _ in range(8)]
+        responses.append((200, _chat("读完了:定义了 x = 1。", total=99)))
+        client, _transport = _client(responses)
+        retrieve, _calls = _retrieve_fn({})
+        result = _run(client, retrieve, project_root=str(tmp_path))
+        assert result is not None  # 8 轮工具 + 1 轮答案 = 9 步,没上浮必回落
+        assert result.meta["agent"]["tool_calls"]["read_file"] == 8
+
     def test_unregistered_project_tool_gets_human_message(self, tmp_path):
         """没选项目时脑若仍调项目工具 → 不炸,给一句人话(键不存在的计数也不炸)。"""
         client, _transport = _client(

@@ -75,6 +75,12 @@ Claude Code / ZCode / DeepSeek Harness 的做法（上网核实过）是同一�
 （参数是 `path`/`pattern`）误判成「参数缺失」，永远走不到工具分支。
 该校验现在只作用于 `search_kb`/`search_web`。
 
+**实现教训**（同日真机 e2e 抓到）：项目探索是正业不是失控——deepseek-flash
+一轮会**并发读十几个文件**，默认 `AGENT_MAX_STEPS=6`/`AGENT_TIME_BUDGET_S=120`
+首问就耗尽 → 回落决策树 = 把项目上下文整个丢掉、转头去搜网（答案变成搜网猜的）。
+项目模式预算上浮为 `PROJECT_MAX_STEPS=12`/`PROJECT_TIME_BUDGET_S=240`（只上浮
+不调低；不选项目的会话预算与现状完全一致）。
+
 ## 代价与已知限制
 
 - 每轮多一条 system 消息（项目树），token 成本随项目规模增长；

@@ -57,6 +57,12 @@ from app.service.qa.websearch import search_web
 AGENT_MAX_STEPS = 6  # LLM 调用轮数上限(含修复轮;多数问题 1 轮直接答)
 AGENT_STEP_TIMEOUT = 45.0  # 每步(单次 LLM 调用)超时秒
 AGENT_TIME_BUDGET_S = 120.0  # 总时间预算,步间检查;超了回落现有决策树
+# 项目探索的预算上浮(ADR 0011):探索是项目模式的正业,不是失控。默认 6 步/120s
+# 实测首问就耗尽(deepseek-flash 一轮并发读 11 个文件,5 步全在调工具)→ 回落
+# 决策树 = 把项目上下文整个丢掉、转头去搜网(2026-11-30 真机 e2e 抓到)。
+# 只上浮不调低;不选项目的会话预算与现状完全一致。
+PROJECT_MAX_STEPS = 12
+PROJECT_TIME_BUDGET_S = 240.0
 
 # ---- 工具结果进窗口的预算(防灌水)----
 TOOL_RESULT_TOKEN_BUDGET = 6000  # 单次工具调用的结果 token 上限
@@ -338,6 +344,9 @@ async def run_agent_iter(
     if project_root_path is not None:
         for _tool_name in _PROJECT_TOOL_NAMES:
             tool_counts[_tool_name] = 0
+        # 项目模式预算上浮(只上浮不调低;见顶部 PROJECT_* 常量注释)
+        max_steps = max(max_steps, PROJECT_MAX_STEPS)
+        time_budget_s = max(time_budget_s, PROJECT_TIME_BUDGET_S)
     llm_calls = 0
 
     def _bump_tool_counts(tool_name: str) -> None:
