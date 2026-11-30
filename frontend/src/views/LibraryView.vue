@@ -287,6 +287,8 @@ interface ImportItem {
   /** 推进文案:排队中/解析中/切块向量化中/收尾中/✅ 已入库/↩️ 重复/❌ 失败 */
   stage: string
   status: 'pending' | 'done' | 'deduped' | 'failed'
+  /** done 分支里有没有真生成笔记;false=「处理完成但没有笔记」,是异常信号,面板要留着给主人看 */
+  producedNote?: boolean
 }
 
 const importFileInput = ref<HTMLInputElement | null>(null)
@@ -294,6 +296,26 @@ const importing = ref(false)
 const imports = ref<ImportItem[]>([])
 
 const IMPORT_POLL_MS = 2000
+
+/** 全部成功批次完成后的自动收起延迟;失败批次不自动收(信息不能丢),改由主人点 × 关 */
+const AUTO_DISMISS_MS = 5000
+const importDismissTimer = ref<number | null>(null)
+
+/** 本批完成但有失败/没生成笔记 → 面板保留(标题栏出 ×) */
+const importKeepOpen = computed(() =>
+  imports.value.some(
+    (it) => it.status === 'failed' || (it.status === 'done' && it.producedNote === false),
+  ),
+)
+
+/** 手动关掉导入进度面板(失败批次读完即关);开新一批也会先清 */
+function dismissImports(): void {
+  if (importDismissTimer.value !== null) {
+    window.clearTimeout(importDismissTimer.value)
+    importDismissTimer.value = null
+  }
+  imports.value = []
+}
 const IMPORT_MAX_POLLS = 150 // 2s × 150 = 5 分钟上限
 const IMAGE_FILE_RE = /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i
 
@@ -359,10 +381,12 @@ async function importOneFile(file: File, attachments: File[] = []): Promise<bool
     if (detail.note_id !== null) {
       item.stage = `✅ 已入库,生成笔记 #${detail.note_id}`
       item.status = 'done'
+      item.producedNote = true
       return true
     }
     item.stage = `✅ 处理完成(状态:${detail.parse_status},没有生成笔记)`
     item.status = 'done'
+    item.producedNote = false
     return false
   } catch {
     item.stage = '⚠️ 已提交入库,等结果时连接断了;稍后刷新查看'
@@ -381,6 +405,10 @@ async function importFiles(files: FileList | File[]): Promise<void> {
   if (list.length === 0) return
   importing.value = true
   imports.value = [] // 新一批开始,清掉旧反馈
+  if (importDismissTimer.value !== null) {
+    window.clearTimeout(importDismissTimer.value)
+    importDismissTimer.value = null
+  }
   errorText.value = ''
   let produced = false
   try {
@@ -398,6 +426,19 @@ async function importFiles(files: FileList | File[]): Promise<void> {
     }
   } finally {
     importing.value = false
+    // 完成自动收起:全部成功 → 数秒后清空面板,不再悬着遮挡书架;
+    // 有失败/没生成笔记 → 保留(信息不能丢),标题栏出 × 由主人读完自关
+    if (importKeepOpen.value) {
+      if (importDismissTimer.value !== null) {
+        window.clearTimeout(importDismissTimer.value)
+        importDismissTimer.value = null
+      }
+    } else {
+      importDismissTimer.value = window.setTimeout(() => {
+        imports.value = []
+        importDismissTimer.value = null
+      }, AUTO_DISMISS_MS)
+    }
     // 有新笔记入库 → 刷新书架(解掉「导入后要 F5 才看得见」)
     if (produced) await load()
   }
@@ -536,10 +577,21 @@ function onShelfDrop(event: DragEvent): void {
       </button>
     </div>
 
-    <!-- 导入进度:一批里每个文件一条,推进/完成/失败如实显示;完成后书架自动刷新 -->
+    <!-- 导入进度:一批里每个文件一条,推进/完成/失败如实显示;完成后书架自动刷新。
+         全部成功批完成后自动收起(不遮书架);有失败/没生成笔记的批保留,标题栏 × 手动关 -->
     <div v-if="imports.length > 0" class="import-panel card">
       <p class="import-title">
-        导入进度<span v-if="importing" class="muted"> · 处理中…</span>
+        <span>导入进度<span v-if="importing" class="muted"> · 处理中…</span></span>
+        <button
+          v-if="!importing && importKeepOpen"
+          class="import-dismiss"
+          type="button"
+          aria-label="关闭导入进度"
+          title="关闭导入进度"
+          @click="dismissImports"
+        >
+          ×
+        </button>
       </p>
       <ul class="import-list">
         <li v-for="(it, i) in imports" :key="i" class="import-row">
@@ -699,9 +751,34 @@ function onShelfDrop(event: DragEvent): void {
 }
 
 .import-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 0 0 8px;
   font-size: 13.5px;
   font-weight: 650;
+}
+
+/* 失败批的面板手动关闭钮:小 × ,悬停朱砂(不抢内容,自解释) */
+.import-dismiss {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3, #8a8378);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.import-dismiss:hover {
+  color: var(--seal, #b03a2e);
+  background: rgba(176, 58, 46, 0.08);
 }
 
 .import-list {
