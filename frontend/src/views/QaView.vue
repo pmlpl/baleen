@@ -32,9 +32,12 @@ import type {
   QaSessionItem,
   SaveNoteRequest,
 } from '../api/qa'
+import { listProjects, setSessionProject } from '../api/projects'
+import type { ProjectItem } from '../api/projects'
 import { renderMarkdown } from '../utils/markdown'
 
 import NotePicker from '../components/NotePicker.vue'
+import ProjectPicker from '../components/ProjectPicker.vue'
 import SessionSidebar from '../components/SessionSidebar.vue'
 import SlashMenu from '../components/SlashMenu.vue'
 import { useChatAttach } from '../composables/useChatAttach'
@@ -109,6 +112,37 @@ const referencedNotes = ref<NoteRef[]>([])
 const notePicker = ref(false)
 const pickerNotes = ref<NoteListItem[]>([])
 const pickerLoading = ref(false)
+
+/** 项目选择器(「📁」按钮唤起);选用后整段会话带项目,AI 才能读项目里的代码和文档 */
+const projectPicker = ref(false)
+const projects = ref<ProjectItem[]>([])
+/** 本会话选用的项目;null = 纯问答 */
+const activeProject = ref<ProjectItem | null>(null)
+
+async function openProjectPicker(): Promise<void> {
+  if (currentSessionId.value === null) return
+  projectPicker.value = true
+  try {
+    projects.value = await listProjects()
+  } catch (error) {
+    errorText.value = describeApiError(error)
+  }
+}
+
+async function pickProject(id: number | null): Promise<void> {
+  if (currentSessionId.value === null) return
+  projectPicker.value = false
+  try {
+    activeProject.value = await setSessionProject(currentSessionId.value, id)
+  } catch (error) {
+    errorText.value = describeApiError(error)
+  }
+}
+
+/** 选择器回传的是项目对象,这里只取 id(null = 取消选用) */
+async function onPickProject(project: { id: number; name: string } | null): Promise<void> {
+  await pickProject(project === null ? null : project.id)
+}
 
 // ---------------- 输入历史(↑ 召回上一条发送内容,↓ 回到草稿) ----------------
 
@@ -748,9 +782,34 @@ function closeLightbox(): void {
             @close="closeNotePicker"
             @select="pickNote"
           />
+          <!-- 项目选择器:选定后整段会话带项目,AI 用 list_dir/read_file/grep_code 自己翻代码和文档 -->
+          <ProjectPicker
+            :open="projectPicker"
+            :projects="projects"
+            :loading="false"
+            @close="projectPicker = false"
+            @select="onPickProject"
+          />
           <!-- 输入壳:chips 和文字同框(用户视角 = 文件圆角框嵌在句子里);
                壳本身长得像 input,真输入框无边框透明藏在里面 -->
           <div class="input-shell" @click="focusQaInput">
+            <!-- 本会话选用的项目 chip(点了 × 取消选用,回纯问答) -->
+            <div v-if="activeProject !== null" class="ref-chips">
+              <span
+                class="ref-chip ref-chip--project"
+                :title="`取消选用项目《${activeProject.name}》`"
+              >
+                📁 {{ activeProject.name }}
+                <button
+                  class="ref-chip-x"
+                  type="button"
+                  aria-label="取消选用项目"
+                  @click="pickProject(null)"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
             <!-- 已引用的笔记 chips(黛青 = 库内笔记) -->
             <div v-if="referencedNotes.length > 0" class="ref-chips">
               <span
@@ -835,6 +894,17 @@ function closeLightbox(): void {
               @click.stop="attachFileInput?.click()"
             >
               📎
+            </button>
+            <!-- 项目入口:没会话时禁用(选用是会话属性,先发消息才有会话可挂) -->
+            <button
+              class="attach-btn"
+              type="button"
+              :disabled="sending || currentSessionId === null"
+              :title="currentSessionId === null ? '发一条消息后即可选用项目' : '选用项目(代码/文档)'"
+              aria-label="选用项目"
+              @click.stop="openProjectPicker()"
+            >
+              📁
             </button>
           </div>
           <button class="btn btn--primary" type="submit" :disabled="sending">发送</button>
@@ -1485,6 +1555,13 @@ function closeLightbox(): void {
   font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 选用的项目 chip:同形,墨黑描边区分「会话级」而非临时附件 */
+.ref-chip--project {
+  border-color: rgba(31, 31, 31, 0.32);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
 }
 
 /* 附件 chip:用中性色调与「引用笔记」区分(它是临时参考,不是库内笔记) */

@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import os
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,7 +137,24 @@ async def resolve_nickname(session: AsyncSession, owner_id: int) -> str | None:
     return row.nickname or None
 
 
+async def resolve_active_project(
+    session_id: int, owner_id: int, session: AsyncSession
+) -> str | None:
+    """该会话选用的项目目录绝对路径(ADR 0011);没选用、项目已删、目录已不在 → None。
+
+    目录真在才算「有项目」——用户可能把项目整个挪走/删掉,这时退回纯问答而不是
+    让 agent 拿一个死路径去读。每次请求现读 → 设置页加/删项目后热生效。
+    """
+    from app.repo.project import ProjectRepo  # 局部导入:避免 repo 层循环依赖
+
+    project = await ProjectRepo(session, owner_id).get_active_project(session_id)
+    if project is None:
+        return None
+    return project.root if os.path.isdir(project.root) else None
+
+
 __all__ = [
+    "resolve_active_project",
     "resolve_agent_enabled",
     "resolve_allow_diagrams",
     "resolve_bilibili_sessdata",

@@ -305,6 +305,7 @@ async def chat(
             fallback_api_key=llm.api_key,
             max_output_tokens=rnd.max_output_tokens,
             img_enabled=rnd.img_enabled,
+            project_root=rnd.project_root,
         )
 
     # 4.5) 工具链兜底(决策树,agent 关/agent 回落时走):前置联网预检(共享 _web_precheck)
@@ -433,6 +434,7 @@ async def chat_stream_endpoint(
                     fallback_api_key=llm.api_key,
                     max_output_tokens=rnd.max_output_tokens,
                     img_enabled=rnd.img_enabled,
+                    project_root=rnd.project_root,
                     streaming=True,
                 ):
                     if ev["type"] == "status":

@@ -9,6 +9,7 @@ from .chunk import Chunk
 from .embedding import Embedding
 from .job import Job
 from .note import Note
+from .project import Project
 from .qa import QaMessage, QaSession
 from .review_run import ReviewRun
 from .setting import AppSettings
@@ -22,6 +23,7 @@ __all__ = [
     "Embedding",
     "Job",
     "Note",
+    "Project",
     "QaMessage",
     "QaSession",
     "ReviewRun",

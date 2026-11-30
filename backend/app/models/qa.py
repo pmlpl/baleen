@@ -44,6 +44,11 @@ class QaSession(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # 本会话选用的项目(ADR 0011):NULL = 纯问答(现状);选定后整段会话带项目上下文。
+    # 项目被删时置 NULL(ondelete SET NULL),会话本身不删。
+    active_project_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class QaMessage(Base):

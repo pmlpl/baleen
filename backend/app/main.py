@@ -14,6 +14,7 @@ from app.api.health import router as health_router
 from app.api.library import router as library_router
 from app.api.parse import router as parse_router
 from app.api.persona import router as persona_router
+from app.api.projects import router as projects_router
 from app.api.qa import router as qa_router
 from app.api.settings import router as settings_router
 from app.api.upload import router as upload_router
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(bilibili_router)
     app.include_router(library_router)
+    app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)
     app.include_router(persona_router)

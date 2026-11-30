@@ -1,4 +1,4 @@
-# API 契约 v47
+# API 契约 v48
 
 > **版本号以文末「变更记录」的最新一条为准**（2026-11-07 校正：头部曾长期停留在 v3）。
 > 改任何字段都必须同时升这里和变更记录的版本号。
@@ -575,6 +575,42 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 
 ---
 
+## 6b. 项目目录（v48，ADR 0011）
+
+项目**不入库、不复制文件**：只存「名称 + 绝对路径」一条记录。baleen 后端跑在本机，
+问答 agent 按路径直接读磁盘 —— 项目改了代码，下一次问答读到的就是最新状态。
+没选项目的会话行为与 v47 **字节一致**（三个工具不注册、上下文里无项目段）。
+
+### `GET /api/projects`
+
+返回 `[{id, name, root}]`（按添加时间倒序）。
+
+### `POST /api/projects`
+
+```json
+{ "name": "baleen", "root": "D:\\code\\baleen" }
+```
+
+- `201` 返回新建的 `{id, name, root}`
+- `422` 目录不存在或不是目录（中文原因）；`400` 同一路径已添加过（路径先归一化再判重，尾斜杠不重复计数）
+- 路径真在才算添加成功 —— 目录挪走/删掉不影响已有记录，但下一次问答会自动退回纯问答（读不到就不注入）
+
+### `DELETE /api/projects/{id}`
+
+`204`。还在选着它的所有会话自动退回纯问答（`qa_sessions.active_project_id = NULL`），会话本身不删。不存在/非本人 → `404`。
+
+### `PATCH /api/qa/sessions/{id}/project`
+
+```json
+{ "project_id": 7 }     // null = 取消选用
+```
+
+选用后**整段会话**带项目上下文：agent 多三个工具（`list_dir` / `read_file` / `grep_code`，
+在 `agent_trace` 里逐步留痕），并注入一条项目文件树 system 消息。
+会话或项目不是本人的 → `404`（不泄露存在性）；取消选用返回 `200` + **空响应体**（`null`）。
+
+---
+
 ## 7. 明确不做（前端别要，后端别加）
 
 | 不做 | 原因 |
@@ -711,6 +747,7 @@ DB charter 优先于内置默认（`resolve_charter`：DB → DEFAULT_CHARTER；
 
 | 日期 | 版本 | 变更 |
 |---|---|---|---|
+| 2026-11-30 | v48 | **项目目录问答（ADR 0011，主人拍板形态）**：主人用 baleen 学习项目时卡住——📎 附件只能传单个文件，且 40000 字符处被 map-reduce 压成要点报告（目录结构/文件边界/代码与文档的对应关系全丢，AI 只能在摘要上打转）。改造成 Claude Code 同款「给工具自己翻」：①新表 `projects`（只存名称+绝对路径，**不复制文件不入库**）+ `qa_sessions.active_project_id`（迁移 0024，FK `ondelete SET NULL`）；②新端点 `GET/POST/DELETE /api/projects` 与 `PATCH /api/qa/sessions/{id}/project`（§6b）；③问答 agent 多三个工具 `list_dir`/`read_file`/`grep_code`（`app/service/qa/project_tools.py`，路径沙箱拒绝 `..`/绝对路径/符号链接逃逸，排除 node_modules 等 19 个目录，二进制不进树，>256KB 强制分页，纯 Python 不引 ripgrep）；④**项目文件树只作为 agent 的一条独立 system 注入，绝不进 `llm_content`**——那份会被固化后每轮重放，一棵 15k token 的树在 20 轮会话里烧 20 次（`tests/api/test_projects.py` 钉死这条不变量）。未选项目 = 工具不注册、system 无项目段、行为与 v47 字节一致。+33 测（project_tools 22 + agent 门控 5 + projects API 6），基线 796→**829** |
 | 2026-11-29 | v47 | **笔记封面（无新端点）**：`GET /api/notes` 与 `GET /api/notes/{id}` 新增 `cover_key`（迁移 0023 `notes.cover_key`，Text nullable）。AI 生成的竖版封面图（国风水墨，1024x1536，`GET /api/media/{key}` 公开取图，`watermark=false`）；`null` = 未生成（三件套没配齐/失败），前端降级 CSS 假封面。**自动生成**：笔记创建后导入管线钩子（文件导入/视频转笔记/QA 存笔记三路全收口于唯一创建点；`_finish` 标 job done 之后 best-effort，失败只留日志绝不影响导入；sha 去重短路不重触发）。存量回填 `backend/scripts/backfill_covers.py`（幂等可续跑）。+13 测（cover 单测 12 + 管线钩子功能 1），基线 762→**775** |
 | 2026-11-29 | v46 | **设置接口加生图模型三件套 + 问答/笔记生图（无新端点）**。①`GET/PUT /api/settings` 新增入参 `img_base_url`/`img_api_key`/`img_model` 与出参 `image_base_url`/`image_model`/`image_api_key_set`/`image_api_key_tail`（迁移 0022；key 照旧只回掩码与末 4 位，空串=保持不变；三项没配齐生图整体关闭——按张计费，防半配置误烧钱）。②问答回答文本新增 ```img 围栏契约：LLM 仅在用户明确要图时输出（每轮最多 1 张），后端**落库前**兑现为 `![alt](/api/media/{64hex})`（未配置/失败/超限降级为 `>` 引用行，答案永不因生图失败而失败）；流式在生成每张图前发 `status` 事件（「正在生成图片(1/1)…」），`delta`/`done` 语义不变。③前端 markdown 新增图片渲染（src 白名单：`/api/media/{64hex}` 与 `data:image/*`；外链/伪协议退字面文本防注入）。④存笔记携带：`/api/media/{key}` 形态图片经整理链保留、md_parser 直接复用 key——**零二次下载、零二次生图费用**。+17 测（设置 2 + client/materialize 11 + 存笔记图片链 4），基线 743→**760** |
 | 2026-11-28 | v45 | **流式 `error.detail` 必带真实原因**（2026-11-28 自制网关 429 诊断定案）：LLM 网络层异常（开流连接失败 / 读流中断 IncompleteRead / 读超时「X 秒无新增数据」）在 client.chat_stream 统一包装成 LLMError 子类带原因上抛——此前裸抛 OSError，agent 的 except LLMError 接不住，SSE 端点只能报通用兜底「流式回答中断,请重试」。agent 流式已放行正文增量后失败改**重抛不回落**（回落=决策树重播一份新答案接在已放行文本后=重复正文事故）；零增量回落语义不变。+7 测（client 5 + agent 2），双库 743 同口径 |

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repo.qa import KEEP_SESSIONS, QaRepo
 from app.service.llm import LLMClient, LLMError, estimate_tokens
 from app.service.llm.resolve import (
+    resolve_active_project,
     resolve_agent_enabled,
     resolve_img_config,
     resolve_llm_budgets,
@@ -89,6 +90,8 @@ class _ChatRound:
     max_output_tokens: int
     # 生图能力是否可用(设置页三项配齐):决定 system prompt 里有没有 ```img 分流条目
     img_enabled: bool
+    # 本会话选用的项目目录(ADR 0011);None = 纯问答,agent 不注册项目工具
+    project_root: str | None
 
 
 async def _create_session_and_trim(repo: QaRepo, title: str, *, owner_id: int) -> QaSession:
@@ -247,6 +250,8 @@ async def _prepare_chat_round(
     nickname = await resolve_nickname(session, owner_id)  # None = prompt 与现状字节一致
     # 生图是否可用:三项配齐才 True;只影响 prompt 里有没有 ```img 分流条目
     img_enabled = (await resolve_img_config(session, owner_id)) is not None
+    # 本会话选用的项目目录(ADR 0011):没选用/项目已删/目录已挪走 → None(纯问答,现状)
+    project_root = await resolve_active_project(qa_session.id, owner_id, session)
     messages, _build_meta = build_qa_messages(
         payload.question,
         kb_hits,
@@ -271,6 +276,7 @@ async def _prepare_chat_round(
         qa_session=qa_session,
         max_output_tokens=max_output_tokens,
         img_enabled=img_enabled,
+        project_root=project_root,
         window_msgs=window_msgs,
         digest_summaries=digest_summaries,
         history=history,

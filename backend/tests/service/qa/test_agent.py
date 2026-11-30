@@ -755,3 +755,111 @@ class TestStreamingMidStreamFailure:
         events = _run_iter(client, retrieve)
         assert [ev["type"] for ev in events] == ["result"]
         assert events[-1]["qa"] is None
+
+
+def _tool_body_args(name: str, arguments: dict, call_id: str = "call_0") -> bytes:
+    """同 _tool_body,但参数是任意 dict(项目工具的参数不是 query)。"""
+    return json.dumps(
+        {
+            "model": "fake-model",
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "type": "function",
+                                "function": {"name": name, "arguments": json.dumps(arguments)},
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"total_tokens": 20},
+        }
+    ).encode()
+
+
+class TestProjectTools:
+    """项目工具门控(ADR 0011):选了项目才注册三个工具 + 注入文件树 system。
+
+    门控写错会把项目树固化进 llm_content(之后每轮重放),所以「不选项目时行为
+    字节不变」必须有测试钉住 —— 见 :160/:358/:372 三处既有断言。
+    """
+
+    def test_no_project_root_keeps_current_tools(self, tmp_path):
+        """默认(没选项目)→ 工具表与现状逐字一致,不多注册、不多插 system。"""
+        client, transport = _client([(200, _chat("答 [1]", total=30))])
+        retrieve, _calls = _retrieve_fn({})
+        _run(client, retrieve, tavily_key="tvly-x")
+        sent = json.loads(transport.calls[0]["body"])
+        assert [t["function"]["name"] for t in sent["tools"]] == ["search_kb", "search_web"]
+        systems = [m for m in sent["messages"] if m["role"] == "system"]
+        assert len(systems) == 2  # 基础契约 + AGENT_ADDENDUM,没有项目树那条
+
+    def test_project_root_registers_three_tools_and_tree(self, tmp_path):
+        (tmp_path / "README.md").write_text("# demo\n", encoding="utf-8")
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "app.py").write_text("print(1)\n", encoding="utf-8")
+        client, transport = _client([(200, _chat("答 [1]", total=30))])
+        retrieve, _calls = _retrieve_fn({})
+        _run(client, retrieve, project_root=str(tmp_path))
+        sent = json.loads(transport.calls[0]["body"])
+        names = [t["function"]["name"] for t in sent["tools"]]
+        assert names == ["search_kb", "list_dir", "read_file", "grep_code"]
+        # 文件树作为一条**独立 system**,不在 user 消息里(否则进 llm_content 每轮重放)。
+        # 认准带方头括号的那个标题:AGENT_ADDENDUM 的规则文案里也有「项目文件树」四字
+        tree_msgs = [m for m in sent["messages"] if "【项目文件树】" in str(m.get("content"))]
+        assert len(tree_msgs) == 1
+        assert tree_msgs[0]["role"] == "system"
+        assert "src/app.py" in tree_msgs[0]["content"]
+        user_msgs = [m for m in sent["messages"] if m["role"] == "user"]
+        assert all("【项目文件树】" not in str(m["content"]) for m in user_msgs)
+
+    def test_read_file_tool_reads_real_file_and_leaves_trace(self, tmp_path):
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "app.py").write_text("alpha\nbeta\n", encoding="utf-8")
+        client, _transport = _client(
+            [
+                (200, _tool_body_args("read_file", {"path": "src/app.py"})),
+                (200, _chat("读到了 alpha 和 beta。", total=40)),
+            ]
+        )
+        retrieve, _calls = _retrieve_fn({})
+        result = _run(client, retrieve, project_root=str(tmp_path))
+        assert result is not None
+        meta = result.meta["agent"]
+        assert meta["tool_calls"]["read_file"] == 1
+        steps = [s for s in meta["steps"] if s["kind"] == "tool"]
+        assert steps and steps[0]["tool"] == "read_file"
+        assert steps[0]["arg"] == "src/app.py"
+
+    def test_grep_tool_returns_matches_into_context(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "g.md").write_text("hello search_web here\n", encoding="utf-8")
+        client, _transport = _client(
+            [
+                (200, _tool_body_args("grep_code", {"pattern": "search_web"})),
+                (200, _chat("定位到 docs/g.md。", total=40)),
+            ]
+        )
+        retrieve, _calls = _retrieve_fn({})
+        result = _run(client, retrieve, project_root=str(tmp_path))
+        assert result is not None
+        assert result.meta["agent"]["tool_calls"]["grep_code"] == 1
+
+    def test_unregistered_project_tool_gets_human_message(self, tmp_path):
+        """没选项目时脑若仍调项目工具 → 不炸,给一句人话(键不存在的计数也不炸)。"""
+        client, _transport = _client(
+            [
+                (200, _tool_body_args("read_file", {"path": "x.py"})),
+                (200, _chat("该场景不允许。", total=30)),
+            ]
+        )
+        retrieve, _calls = _retrieve_fn({})
+        result = _run(client, retrieve)  # 无 project_root
+        assert result is not None
+        assert result.meta["agent"]["tool_calls"] == {"search_kb": 0, "search_web": 0}
