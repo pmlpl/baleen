@@ -30,6 +30,8 @@ export interface ChatSessionsDeps {
   referencedNotes: Ref<{ id: number; title: string }[]>
   attachments: Ref<{ name: string; text: string }[]>
   imageAttachments: Ref<{ name: string; mime: string; data_url: string }[]>
+  /** 本会话选用的项目(ADR 0011):新对话清空,打开会话按 detail 回显 */
+  activeProject: Ref<{ id: number; name: string } | null>
   cancelNotePlan: () => void
   loadDraft: () => void
   scrollBottom: () => void
@@ -48,6 +50,7 @@ export function useChatSessions(deps: ChatSessionsDeps) {
     referencedNotes,
     attachments,
     imageAttachments,
+    activeProject,
     cancelNotePlan,
     loadDraft,
     scrollBottom,
@@ -69,6 +72,7 @@ export function useChatSessions(deps: ChatSessionsDeps) {
     referencedNotes.value = []
     attachments.value = []
     imageAttachments.value = []
+    activeProject.value = null // 新对话不带项目(要带再从「📁」选)
     cancelNotePlan()
     loadDraft() // 新会话恢复自己的草稿
     syncSessionUrl(null)
@@ -82,6 +86,11 @@ export function useChatSessions(deps: ChatSessionsDeps) {
       const detail = await getSession(id)
       currentSessionId.value = detail.id
       messages.value = detail.messages
+      // 回显这个会话选用的项目(ADR 0011):detail 带了 id+name(v49),「📁」chip 才不会丢
+      activeProject.value =
+        detail.active_project_id !== null
+          ? { id: detail.active_project_id, name: detail.active_project_name ?? '' }
+          : null
       syncSessionUrl(id)
       loadDraft() // 恢复这个会话自己的输入草稿
       scrollBottom()

@@ -7,7 +7,7 @@
 import { onMounted, ref } from 'vue'
 
 import { describeApiError } from '../api/http'
-import { createProject, deleteProject, listProjects } from '../api/projects'
+import { deleteProject, listProjects } from '../api/projects'
 import type { ProjectItem } from '../api/projects'
 import { getSettings, updateSettings } from '../api/settings'
 import PasswordInput from '../components/PasswordInput.vue'
@@ -35,36 +35,14 @@ const saving = ref(false)
 const errorText = ref('')
 const saved = ref(false)
 
-// 项目目录清单(独立于模型配置:添加/删除即时生效,不走底部「保存」)
+// 项目目录清单(管理:删除在这里;导入的入口在问答页「📁」弹层)
 const projects = ref<ProjectItem[]>([])
-const newProjectName = ref('')
-const newProjectRoot = ref('')
-const addingProject = ref(false)
 
 async function loadProjects(): Promise<void> {
   try {
     projects.value = await listProjects()
   } catch (error) {
     errorText.value = describeApiError(error)
-  }
-}
-
-async function addProject(): Promise<void> {
-  if (addingProject.value) return
-  const name = newProjectName.value.trim()
-  const root = newProjectRoot.value.trim()
-  if (name === '' || root === '') return
-  addingProject.value = true
-  errorText.value = ''
-  try {
-    await createProject(name, root)
-    newProjectName.value = ''
-    newProjectRoot.value = ''
-    await loadProjects()
-  } catch (error) {
-    errorText.value = describeApiError(error)
-  } finally {
-    addingProject.value = false
   }
 }
 
@@ -250,30 +228,6 @@ onMounted(() => {
 
     <div class="card projects-card">
       <h2 class="section-title">项目</h2>
-      <div class="projects-add">
-        <input
-          v-model="newProjectName"
-          class="input"
-          type="text"
-          placeholder="名称"
-          aria-label="项目名称"
-        />
-        <input
-          v-model="newProjectRoot"
-          class="input projects-add-root"
-          type="text"
-          placeholder="目录路径,如 D:\code\my-project"
-          aria-label="项目目录路径"
-        />
-        <button
-          class="btn"
-          type="button"
-          :disabled="addingProject || newProjectName.trim() === '' || newProjectRoot.trim() === ''"
-          @click="addProject"
-        >
-          {{ addingProject ? '添加中…' : '添加' }}
-        </button>
-      </div>
       <ul v-if="projects.length > 0" class="projects-list">
         <li v-for="p in projects" :key="p.id" class="projects-row">
           <span class="projects-row-name">{{ p.name }}</span>
@@ -289,6 +243,7 @@ onMounted(() => {
           </button>
         </li>
       </ul>
+      <p v-else class="muted projects-empty">还没有项目,在问答页「📁」导入。</p>
     </div>
 
     <div class="actions">
@@ -368,27 +323,21 @@ onMounted(() => {
   margin: 0;
 }
 
-/* ---------- 项目清单:添加 + 列表(即时生效,不走底部保存) ---------- */
+/* ---------- 项目清单(管理:删除在这里,导入在问答页「📁」弹层) ---------- */
 
 .projects-card {
   margin-top: 16px;
 }
 
-.projects-add {
-  display: flex;
-  gap: 10px;
-  align-items: stretch;
-}
-
-.projects-add-root {
-  flex: 1;
-  min-width: 0;
-}
-
 .projects-list {
-  margin: 14px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.projects-empty {
+  margin: 0;
+  font-size: 13.5px;
 }
 
 .projects-row {

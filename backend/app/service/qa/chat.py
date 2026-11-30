@@ -196,6 +196,16 @@ async def _prepare_chat_round(
         qa_session = await _create_session_and_trim(
             repo, payload.question[:TITLE_CHARS], owner_id=owner_id
         )
+        # 新会话的初始选用项目(v49,ADR 0011):首问就带项目上下文。只在新会话生效,
+        # 已有会话传了忽略(切换走 PATCH /api/qa/sessions/{id}/project,一个动作一个入口);
+        # 项目不是本人的静默忽略(不 404——首问不该因为选错项目而整个失败)
+        if payload.project_id is not None:
+            from app.repo.project import ProjectRepo
+
+            project = await ProjectRepo(session, owner_id).get(payload.project_id)
+            if project is not None:
+                qa_session.active_project_id = project.id
+                await session.flush()
     else:
         qa_session = await repo.get_session(payload.session_id)
         if qa_session is None:

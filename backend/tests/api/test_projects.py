@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 from typing import Any
 
@@ -158,3 +159,70 @@ def test_set_session_project_rejects_foreign_ids(env: SimpleNamespace, tmp_path)
     # 自己的项目仍然能选(上一行的 404 没有污染会话)
     ok = env.client.patch(f"/api/qa/sessions/{sid}/project", json={"project_id": other_root})
     assert ok.status_code == 200
+
+
+def _prepare(payload, env, retrieve=None):
+    """服务层直调 _prepare_chat_round:新会话无历史 → 不触发改写,零 LLM 调用。"""
+
+    from app.api.qa import ChatRequest
+    from app.service.llm import LLMClient
+    from app.service.qa.chat import _prepare_chat_round
+
+    async def fake_retrieve(query: str, *, top_k: int = 5, owner_id: int = 1, **_kw: Any):
+        return SimpleNamespace(hits=[])
+
+    async def _run():
+        async with env.shared["factory"]() as db:
+            rnd = await _prepare_chat_round(
+                ChatRequest(**payload),
+                retrieve=retrieve or fake_retrieve,
+                llm=LLMClient(
+                    base_url="https://api.example.test/v1",
+                    api_key="sk-proj-SECRET",
+                    model="fake-model",
+                ),
+                session=db,
+                owner_id=env.owner_id,
+            )
+            await db.commit()
+            return rnd
+
+    return env.client.portal.call(_run)
+
+
+def test_new_session_chat_carries_project_id(env: SimpleNamespace, tmp_path) -> None:
+    """v49:新会话首问带 project_id → 会话创建即选上项目,首问就有项目上下文。"""
+    pid = env.client.post("/api/projects", json={"name": "首问项目", "root": str(tmp_path)}).json()[
+        "id"
+    ]
+    rnd = _prepare({"question": "这个项目是干什么的", "project_id": pid}, env)
+    assert rnd.project_root == os.path.normpath(str(tmp_path))
+
+
+def test_project_id_on_existing_session_is_ignored(env: SimpleNamespace, tmp_path) -> None:
+    """已有会话传 project_id 忽略(切换只有一个入口:PATCH);别人的项目静默忽略(不炸首问)。"""
+    a = env.client.post("/api/projects", json={"name": "A", "root": str(tmp_path)}).json()["id"]
+    sid = _seed_session(env, env.owner_id)
+    headers = _headers_for(env, env.owner_id)
+    env.client.patch(f"/api/qa/sessions/{sid}/project", json={"project_id": a}, headers=headers)
+    # 已有会话 + 无效 project_id:被忽略,项目仍是 A
+    rnd = _prepare({"question": "继续问", "session_id": sid, "project_id": 999999}, env)
+    assert rnd.project_root == os.path.normpath(str(tmp_path))
+    # 新会话 + 别人的项目 id:静默忽略(纯问答)
+    rnd2 = _prepare({"question": "新对话", "project_id": 999999}, env)
+    assert rnd2.project_root is None
+
+
+def test_session_detail_returns_active_project(env: SimpleNamespace, tmp_path) -> None:
+    """GET /api/qa/sessions/{id} 回 active_project_id/name(v49):前端据此回显「📁」chip。"""
+    pid = env.client.post("/api/projects", json={"name": "详情项目", "root": str(tmp_path)}).json()[
+        "id"
+    ]
+    sid = _seed_session(env, env.owner_id)
+    headers = _headers_for(env, env.owner_id)
+    before = env.client.get(f"/api/qa/sessions/{sid}", headers=headers).json()
+    assert before["active_project_id"] is None and before["active_project_name"] is None
+    env.client.patch(f"/api/qa/sessions/{sid}/project", json={"project_id": pid}, headers=headers)
+    after = env.client.get(f"/api/qa/sessions/{sid}", headers=headers).json()
+    assert after["active_project_id"] == pid
+    assert after["active_project_name"] == "详情项目"

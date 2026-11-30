@@ -39,6 +39,7 @@ from app.api.deps import (
 from app.api.library import RetrieveDep
 from app.models.qa import QaMessage, QaSession
 from app.repo.notes import NotesRepo
+from app.repo.project import ProjectRepo
 from app.repo.qa import QaRepo
 from app.service.img.materialize import materialize_images
 from app.service.llm import LLMError
@@ -115,6 +116,9 @@ class ChatRequest(BaseModel):
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
     # 对话图片附件(参考图):不入库,走视觉通道 attach_images;≤4 张
     images: list[ImageInput] = Field(default_factory=list, max_length=4)
+    # 新会话的初始选用项目(v49):**只在 session_id 为空(建新会话)时生效**,
+    # 首问就带项目上下文;已有会话传了忽略——切换走 PATCH …/sessions/{id}/project
+    project_id: int | None = None
 
     @field_validator("question")
     @classmethod
@@ -177,6 +181,9 @@ class SessionDetail(BaseModel):
     id: int
     title: str
     created_at: datetime
+    # 本会话选用的项目(ADR 0011):null = 纯问答;前端据此回显「📁」chip
+    active_project_id: int | None = None
+    active_project_name: str | None = None
     messages: list[MessageOut]
 
 
@@ -517,10 +524,13 @@ async def get_session_detail(
     if qa_session is None:
         raise HTTPException(status_code=404, detail=f"会话不存在:{session_id}")
     messages = await repo.list_messages(session_id)
+    project = await ProjectRepo(session, owner_id).get_active_project(session_id)
     return SessionDetail(
         id=qa_session.id,
         title=qa_session.title,
         created_at=qa_session.created_at,
+        active_project_id=project.id if project else None,
+        active_project_name=project.name if project else None,
         messages=[_message_out(m) for m in messages],
     )
 

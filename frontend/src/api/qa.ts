@@ -59,6 +59,9 @@ export interface ChatRequest {
   attachments?: ChatAttachment[]
   /** 对话图片附件(参考图):走视觉通道 attach_images,不入库;≤4 张 */
   images?: ChatImageAttachment[]
+  /** 新会话的初始选用项目(v49):只在 session_id 为空时生效,首问就带项目上下文;
+   *  已有会话传了忽略(切换走 PATCH /qa/sessions/{id}/project) */
+  project_id?: number | null
 }
 
 export interface ChatResponse {
@@ -141,6 +144,9 @@ export interface QaSessionDetail {
   id: number
   title: string
   created_at: string
+  /** 本会话选用的项目(null = 纯问答);前端据此回显「📁」chip */
+  active_project_id: number | null
+  active_project_name: string | null
   messages: QaMessage[]
 }
 
@@ -153,11 +159,13 @@ export function sendQuestion(
   topK = TOP_K_DEFAULT,
   attachments: ChatAttachment[] = [],
   images: ChatImageAttachment[] = [],
+  projectId: number | null = null,
 ): Promise<ChatResponse> {
   const body: ChatRequest = { question, top_k: topK }
   if (sessionId !== null) body.session_id = sessionId
   if (attachments.length > 0) body.attachments = attachments
   if (images.length > 0) body.images = images
+  if (sessionId === null && projectId !== null) body.project_id = projectId
   return http.post<ChatResponse>('/qa/chat', body)
 }
 
@@ -195,11 +203,13 @@ export async function streamChat(
   noteIds: number[] = [],
   attachments: ChatAttachment[] = [],
   images: ChatImageAttachment[] = [],
+  projectId: number | null = null,
 ): Promise<void> {
   const body: ChatRequest = { question, top_k: topK, note_ids: noteIds }
   if (sessionId !== null) body.session_id = sessionId
   if (attachments.length > 0) body.attachments = attachments
   if (images.length > 0) body.images = images
+  if (sessionId === null && projectId !== null) body.project_id = projectId
   // 裸 fetch(不是 http 封装):SSE 需要读流,这里手动带上 token
   const token = getToken()
   const headers: Record<string, string> = {

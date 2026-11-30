@@ -1,4 +1,4 @@
-# API 契约 v48
+# API 契约 v49
 
 > **版本号以文末「变更记录」的最新一条为准**（2026-11-07 校正：头部曾长期停留在 v3）。
 > 改任何字段都必须同时升这里和变更记录的版本号。
@@ -455,6 +455,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 - `note_ids`（可选）：用户 @ 某篇笔记 = 告诉 AI「在问什么」；注入 `<referenced_notes>` 块，检索照跑找关联笔记
 - **`attachments`（可选，v17，v28 改链路）**：对话附件，用户临时上传给 AI 看的参考文件文本，**不入库**；前端把文档类文件统一交 **`POST /api/parse`** 解析后拿到 `{name, text}` 透传，注入 prompt 的 `<reference_files>` 块（≤5 个，`text` ≤ 40000 字符）。HTML/DOCX/PDF/PPTX 都可直接当附件（解析在 G0 一套口径），**大文件（正文 > 40000 字符）由后端 map-reduce 分析成报告**（`analyzed` 标记，细节可能省略）
 - **`images`（可选，v17）**：对话图片附件，用户临时上传给 AI 看的图片，**不入库**，走视觉通道；前端把图片用 canvas 缩到长边 ≤1024px、转 JPEG data URL（`{name, mime, data_url}`）透传，后端复用 `attach_images`（OpenAI 视觉 content 数组）附到最后一条 user 消息（≤4 张）。与命中笔记图（`hit_images`）合并附图，但不受其 `MAX_HIT_IMAGES=2` 上限约束。**需视觉模型**（如 deepseek-flash）；配了纯文本模型（如 glm-5.2）时拒图会自动去图降级重试（答案前置说明），不 500
+- **`project_id`（可选，v49，ADR 0011）**：新会话的初始选用项目——**只在 `session_id` 缺省/null（建新会话）时生效**，首问就带项目上下文（agent 注册三个项目工具 + 文件树）；已有会话传了**忽略**（切换走 `PATCH /api/qa/sessions/{id}/project`，一个动作一个入口）；项目不是本人的静默忽略（首问不因选错项目而失败）
 - 追问先经 LLM 改写检索词；`search_query` 透出实际使用的检索词
 - 原子落库 user/assistant 两条消息；user 消息另存 `llm_content`（含检索/引用/附件上下文，多轮前缀对齐用；图片不进 `llm_content`，重放不依赖图）
 
@@ -506,7 +507,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 | 端点 | 说明 |
 |---|---|
 | `GET /api/qa/sessions?limit=50` | 会话列表（**v33 起按最近活跃在前**，`updated_at desc`），`{total, items:[{id,title,created_at}]}` |
-| `GET /api/qa/sessions/{id}` | 重开会话，`{id,title,created_at,messages:[Message]}` |
+| `GET /api/qa/sessions/{id}` | 重开会话，`{id,title,created_at,active_project_id,active_project_name,messages:[Message]}`（v49：`active_project_*` = 本会话选用的项目，null = 纯问答；前端据此回显「📁」chip） |
 | `PATCH /api/qa/sessions/{id}` | **v36** 重命名会话，body `{"title"}`（1–30 字，剥首尾空白），返回 `{id,title,created_at}`；**不刷 `updated_at`**（重命名不算「活跃」） |
 | `DELETE /api/qa/sessions/{id}` | 删会话（消息 CASCADE），204 |
 | `GET /api/qa/sessions/{id}/export` | 导出 Markdown（浏览器下载；同时在 `tmp/qa_exports/` 落一份） |
@@ -580,6 +581,8 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 项目**不入库、不复制文件**：只存「名称 + 绝对路径」一条记录。baleen 后端跑在本机，
 问答 agent 按路径直接读磁盘 —— 项目改了代码，下一次问答读到的就是最新状态。
 没选项目的会话行为与 v47 **字节一致**（三个工具不注册、上下文里无项目段）。
+**前端入口（v49 起）**：导入与选用都在问答页「📁」弹层（导入成功即选中）；
+设置页只做管理（列表+删除）。
 
 ### `GET /api/projects`
 
@@ -747,6 +750,7 @@ DB charter 优先于内置默认（`resolve_charter`：DB → DEFAULT_CHARTER；
 
 | 日期 | 版本 | 变更 |
 |---|---|---|---|
+| 2026-11-30 | v49 | **项目问答形态修正（主人验收两连反馈：新会话点不了「📁」+ 点了弹毛玻璃空壳黑遮罩）**：①根因=「导入项目」的入口放错位置（设置页）+ 弹层自带样式副本用了不存在的 `--paper` 变量（面板背景整条失效=透明空壳）+ 遮罩自调 32% 浓墨（偏黑）——弹层改用全局 `.slash-menu card` + `.picker-mask`（与笔记选择器/斜杠菜单同一套样式，零副本）；②**导入入口移进「📁」弹层**（名称+路径+「导入」按钮，导入成功即选中；设置页只留列表+删除=管理）——「添加项目」从设置页删除（同功能一个入口）；③**新会话（还没发过消息）也能选项目**：`POST /api/qa/chat`（含 stream）请求体新增 `project_id`（**只在 `session_id` 为空时生效**，新会话创建即选上，首问就带项目上下文；已有会话传了忽略——切换走 PATCH；别人的项目静默忽略）；④`GET /api/qa/sessions/{id}` 响应新增 `active_project_id`/`active_project_name`（打开会话回显「📁」chip）。+3 测（首问带 project_id 落上/已有会话忽略+别人的静默忽略/详情回显），基线 830→**833** |
 | 2026-11-30 | v48 | **项目目录问答（ADR 0011，主人拍板形态）**：主人用 baleen 学习项目时卡住——📎 附件只能传单个文件，且 40000 字符处被 map-reduce 压成要点报告（目录结构/文件边界/代码与文档的对应关系全丢，AI 只能在摘要上打转）。改造成 Claude Code 同款「给工具自己翻」：①新表 `projects`（只存名称+绝对路径，**不复制文件不入库**）+ `qa_sessions.active_project_id`（迁移 0024，FK `ondelete SET NULL`）；②新端点 `GET/POST/DELETE /api/projects` 与 `PATCH /api/qa/sessions/{id}/project`（§6b）；③问答 agent 多三个工具 `list_dir`/`read_file`/`grep_code`（`app/service/qa/project_tools.py`，路径沙箱拒绝 `..`/绝对路径/符号链接逃逸，排除 node_modules 等 19 个目录，二进制不进树，>256KB 强制分页，纯 Python 不引 ripgrep）；④**项目文件树只作为 agent 的一条独立 system 注入，绝不进 `llm_content`**——那份会被固化后每轮重放，一棵 15k token 的树在 20 轮会话里烧 20 次（`tests/api/test_projects.py` 钉死这条不变量）。未选项目 = 工具不注册、system 无项目段、行为与 v47 字节一致。+33 测（project_tools 22 + agent 门控 5 + projects API 6），基线 796→**829** |
 | 2026-11-29 | v47 | **笔记封面（无新端点）**：`GET /api/notes` 与 `GET /api/notes/{id}` 新增 `cover_key`（迁移 0023 `notes.cover_key`，Text nullable）。AI 生成的竖版封面图（国风水墨，1024x1536，`GET /api/media/{key}` 公开取图，`watermark=false`）；`null` = 未生成（三件套没配齐/失败），前端降级 CSS 假封面。**自动生成**：笔记创建后导入管线钩子（文件导入/视频转笔记/QA 存笔记三路全收口于唯一创建点；`_finish` 标 job done 之后 best-effort，失败只留日志绝不影响导入；sha 去重短路不重触发）。存量回填 `backend/scripts/backfill_covers.py`（幂等可续跑）。+13 测（cover 单测 12 + 管线钩子功能 1），基线 762→**775** |
 | 2026-11-29 | v46 | **设置接口加生图模型三件套 + 问答/笔记生图（无新端点）**。①`GET/PUT /api/settings` 新增入参 `img_base_url`/`img_api_key`/`img_model` 与出参 `image_base_url`/`image_model`/`image_api_key_set`/`image_api_key_tail`（迁移 0022；key 照旧只回掩码与末 4 位，空串=保持不变；三项没配齐生图整体关闭——按张计费，防半配置误烧钱）。②问答回答文本新增 ```img 围栏契约：LLM 仅在用户明确要图时输出（每轮最多 1 张），后端**落库前**兑现为 `![alt](/api/media/{64hex})`（未配置/失败/超限降级为 `>` 引用行，答案永不因生图失败而失败）；流式在生成每张图前发 `status` 事件（「正在生成图片(1/1)…」），`delta`/`done` 语义不变。③前端 markdown 新增图片渲染（src 白名单：`/api/media/{64hex}` 与 `data:image/*`；外链/伪协议退字面文本防注入）。④存笔记携带：`/api/media/{key}` 形态图片经整理链保留、md_parser 直接复用 key——**零二次下载、零二次生图费用**。+17 测（设置 2 + client/materialize 11 + 存笔记图片链 4），基线 743→**760** |

@@ -58,6 +58,8 @@ export interface ChatSendDeps {
   referencedNotes: Ref<{ id: number; title: string }[]>
   attachments: Ref<{ name: string; text: string }[]>
   imageAttachments: Ref<{ name: string; mime: string; data_url: string }[]>
+  /** 本会话选用的项目(ADR 0011):新会话首问没建会话时,随请求带上 project_id */
+  activeProject: Ref<{ id: number; name: string } | null>
   msgListEl: Ref<HTMLElement | null>
   // ── 父组件回调(都是页面局部函数,依赖别的局部状态,只能注入) ──
   startThinkingTimer: () => void
@@ -84,6 +86,7 @@ export function useChatSend(deps: ChatSendDeps) {
     referencedNotes,
     attachments,
     imageAttachments,
+    activeProject,
     msgListEl,
     startThinkingTimer,
     stopThinkingTimer,
@@ -225,6 +228,11 @@ export function useChatSend(deps: ChatSendDeps) {
         refNoteIds,
         attachmentsPayload,
         imagesPayload,
+        // 新会话还没建:把暂存的项目作为初始选用带上(v49,首问就带项目上下文);
+        // 已有会话不带(切换走 PATCH,一个动作一个入口)
+        currentSessionId.value === null && activeProject.value !== null
+          ? activeProject.value.id
+          : null,
       )
     } catch (error) {
       // 流没建立起来(网络/后端未起):撤下乐观消息与空气泡,还原文输入和 chips

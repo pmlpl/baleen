@@ -32,7 +32,7 @@ import type {
   QaSessionItem,
   SaveNoteRequest,
 } from '../api/qa'
-import { listProjects, setSessionProject } from '../api/projects'
+import { createProject, listProjects, setSessionProject } from '../api/projects'
 import type { ProjectItem } from '../api/projects'
 import { renderMarkdown } from '../utils/markdown'
 
@@ -116,32 +116,54 @@ const pickerLoading = ref(false)
 /** 项目选择器(「📁」按钮唤起);选用后整段会话带项目,AI 才能读项目里的代码和文档 */
 const projectPicker = ref(false)
 const projects = ref<ProjectItem[]>([])
-/** 本会话选用的项目;null = 纯问答 */
+const projectsLoading = ref(false)
+const addingProject = ref(false)
+/** 本会话选用的项目;null = 纯问答。
+ *  已有会话立即落库;新会话(还没发过消息)暂存,首问创建会话时随 project_id 带上(v49)。 */
 const activeProject = ref<ProjectItem | null>(null)
 
 async function openProjectPicker(): Promise<void> {
-  if (currentSessionId.value === null) return
   projectPicker.value = true
+  projectsLoading.value = true
   try {
     projects.value = await listProjects()
   } catch (error) {
     errorText.value = describeApiError(error)
+  } finally {
+    projectsLoading.value = false
   }
 }
 
-async function pickProject(id: number | null): Promise<void> {
-  if (currentSessionId.value === null) return
+/** 选用/取消:已有会话立即 PATCH 落库;新会话只暂存(首问生效) */
+async function pickProject(project: ProjectItem | null): Promise<void> {
   projectPicker.value = false
+  if (currentSessionId.value !== null) {
+    try {
+      activeProject.value = await setSessionProject(
+        currentSessionId.value,
+        project === null ? null : project.id,
+      )
+    } catch (error) {
+      errorText.value = describeApiError(error)
+    }
+    return
+  }
+  activeProject.value = project
+}
+
+/** 弹层里「导入」:建项目成功即视为选中(导入的唯一入口在这里) */
+async function onPickAdd(form: { name: string; root: string }): Promise<void> {
+  if (addingProject.value) return
+  addingProject.value = true
   try {
-    activeProject.value = await setSessionProject(currentSessionId.value, id)
+    const created = await createProject(form.name, form.root)
+    projects.value = [created, ...projects.value]
+    await pickProject(created)
   } catch (error) {
     errorText.value = describeApiError(error)
+  } finally {
+    addingProject.value = false
   }
-}
-
-/** 选择器回传的是项目对象,这里只取 id(null = 取消选用) */
-async function onPickProject(project: { id: number; name: string } | null): Promise<void> {
-  await pickProject(project === null ? null : project.id)
 }
 
 // ---------------- 输入历史(↑ 召回上一条发送内容,↓ 回到草稿) ----------------
@@ -428,6 +450,7 @@ const { refreshSessions, startNew, openSession, onSessionRenamed, onSessionDelet
   referencedNotes,
   attachments,
   imageAttachments,
+  activeProject,
   cancelNotePlan,
   loadDraft,
   scrollBottom,
@@ -469,6 +492,7 @@ const { send: sendChat } = useChatSend({
   referencedNotes,
   attachments,
   imageAttachments,
+  activeProject,
   msgListEl,
   startThinkingTimer,
   stopThinkingTimer,
@@ -782,13 +806,16 @@ function closeLightbox(): void {
             @close="closeNotePicker"
             @select="pickNote"
           />
-          <!-- 项目选择器:选定后整段会话带项目,AI 用 list_dir/read_file/grep_code 自己翻代码和文档 -->
+          <!-- 项目选择器:选定后整段会话带项目,AI 用 list_dir/read_file/grep_code 自己翻代码和文档;
+               导入(名称+路径)也在这里,设置页只做管理 -->
           <ProjectPicker
             :open="projectPicker"
             :projects="projects"
-            :loading="false"
+            :loading="projectsLoading"
+            :adding="addingProject"
             @close="projectPicker = false"
-            @select="onPickProject"
+            @select="pickProject"
+            @add="onPickAdd"
           />
           <!-- 输入壳:chips 和文字同框(用户视角 = 文件圆角框嵌在句子里);
                壳本身长得像 input,真输入框无边框透明藏在里面 -->
@@ -895,12 +922,12 @@ function closeLightbox(): void {
             >
               📎
             </button>
-            <!-- 项目入口:没会话时禁用(选用是会话属性,先发消息才有会话可挂) -->
+            <!-- 项目入口:新会话(还没发过消息)选了先暂存,首问建会话时带上 -->
             <button
               class="attach-btn"
               type="button"
-              :disabled="sending || currentSessionId === null"
-              :title="currentSessionId === null ? '发一条消息后即可选用项目' : '选用项目(代码/文档)'"
+              :disabled="sending"
+              title="选用项目(代码/文档)"
               aria-label="选用项目"
               @click.stop="openProjectPicker()"
             >
