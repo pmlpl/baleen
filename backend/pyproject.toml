@@ -24,7 +24,6 @@ dependencies = [
     "pyjwt>=2.15.1",
     "yt-dlp>=2026.10.26",
     "playwright>=1.65.2",
-    "faster-whisper>=1.2.1",
     "av<19",
     "scenedetect>=0.7.3",
 ]
