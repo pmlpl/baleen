@@ -17,7 +17,7 @@ baleen 解决的是"什么都往里塞、最后找不回来"的笔记问题。
 
 和 Obsidian、Notion 这类「你自己负责整理」的工具不同，baleen 在**导入时**就用三道闸替你过滤——G0 解析（能不能读）、G1 价值（有没有实质内容）、G2 归属（属不属于这个知识库），没价值或不相关的进不来。收进来的每一条都能被追问，且回答**带笔记出处**、不瞎编；库内答不了时兜底联网或用 AI 自身知识二次回答，并标注来源。
 
-除了文档，还能把 **B 站 / 抖音视频直接转成带配图的笔记**（whisper 转写 + 场景抽帧 + 视觉逐字转录）。本地部署、多用户隔离、每个账号自带 LLM 配置。
+除了文档，还能把 **B 站 / 抖音视频直接转成带配图的笔记**（语音转写 + 场景抽帧 + 视觉逐字转录）。本地部署、多用户隔离、每个账号自带 LLM 配置。
 
 ## 📷 使用效果
 
@@ -119,6 +119,12 @@ pnpm dev                          # http://localhost:5173
 > 首次导入较慢：嵌入模型（Qwen3-Embedding-0.6B）冷启动加载，后端启动时后台预热。
 > `.env` 配置见 `.env.example`（LLM 网关 / API Key / 嵌入模型路径；Tavily key 在设置页配置）。
 > 新注册账号需到设置页配置自己的 LLM API Key 才能导入。
+>
+> **视频导入的前置**（换机器要重备）：①仓库根外 `models/` 放三个模型目录（Qwen3-Embedding-0.6B /
+> Qwen3-ASR-0.6B / Qwen3-ForcedAligner-0.6B，路径可由 .env 的 `EMBEDDING_MODEL_PATH`/`ASR_*` 覆盖）；
+> ②转写走独立 venv（qwen-asr 钉死 transformers 4.57.6，不能进主 venv）：
+> `cd backend && uv venv .venv-asr --python <python3.13> && uv pip install --python .venv-asr/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr`。
+> 缺了它们：文档导入不受影响，视频导入会在转写阶段报错并给出上面的创建命令。
 
 ## 📜 文档索引
 
