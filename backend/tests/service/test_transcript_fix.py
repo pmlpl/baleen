@@ -1,5 +1,7 @@
-"""转写治本三件套测试（2026-11-22）：turbo+None 参数断言、
-LLM 自校正 pass（应用/降级/skipped/封顶）。"""
+"""转写 LLM 自校正 pass 测试（应用/降级/skipped/封顶）。
+
+引擎参数断言（2026-11-30 前是 turbo + language=None）随 faster-whisper 退役移至
+tests/service/test_asr.py（Qwen3-ASR 换装批）。"""
 
 from __future__ import annotations
 
@@ -10,68 +12,8 @@ import pytest
 from app.service.video_extractor import (
     TRANSCRIPT_FIX_MAX_CHARS,
     TRANSCRIPT_FIX_MAX_TOKENS,
-    WHISPER_MODEL,
-    _load_whisper,
     correct_transcript_segments,
-    transcribe_audio,
 )
-
-# ---------------------------------------------------------------- 参数断言（turbo + language=None）
-
-
-def test_whisper_model_is_turbo() -> None:
-    """治本批：模型名必须是 large-v3-turbo（spike 选型，small 专名错听是错字根源）。"""
-    assert WHISPER_MODEL == "large-v3-turbo"
-
-
-def test_transcribe_uses_auto_language(monkeypatch) -> None:
-    """language=None 自动检测（zh 强制对英文视频是灾难放大器——8093 实锤）。"""
-    captured: dict = {}
-
-    class FakeModel:
-        def transcribe(self, path, **kwargs):
-            captured.update(kwargs)
-            return iter([]), type("Info", (), {"duration": 0.0})()
-
-    monkeypatch.setattr("app.service.video_extractor._get_whisper_model", lambda: FakeModel())
-    transcribe_audio(__file__)  # 路径只要存在即可,假模型不真读
-    assert captured.get("language", "MISSING") is None, "转写必须 language=None 自动检测"
-
-
-def test_load_whisper_prefers_local_dir(monkeypatch, tmp_path) -> None:
-    """配置了 whisper_model_dir 且目录存在 → WhisperModel 收本地目录路径（禁在线下载）。"""
-    captured: dict = {}
-
-    class FakeWhisperModel:
-        def __new__(cls, model_source, device="cpu", compute_type="int8"):
-            captured["model_source"] = model_source
-            captured["device"] = device
-            return object()
-
-    monkeypatch.setattr("faster_whisper.WhisperModel", FakeWhisperModel)
-    from app.core.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "whisper_model_dir", str(tmp_path))  # tmp_path 存在
-    _load_whisper("cpu")
-    assert captured["model_source"] == str(tmp_path), "本地目录存在必须用它,不许在线下载"
-
-
-def test_load_whisper_falls_back_to_hub_name(monkeypatch, tmp_path) -> None:
-    """未配置 whisper_model_dir → 用 hub 模型名（现行为兜底）。"""
-    captured: dict = {}
-
-    class FakeWhisperModel:
-        def __new__(cls, model_source, device="cpu", compute_type="int8"):
-            captured["model_source"] = model_source
-            return object()
-
-    monkeypatch.setattr("faster_whisper.WhisperModel", FakeWhisperModel)
-    from app.core.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "whisper_model_dir", "")
-    _load_whisper("cpu")
-    assert captured["model_source"] == WHISPER_MODEL
-
 
 # ---------------------------------------------------------------- LLM 自校正 pass
 

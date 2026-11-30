@@ -52,7 +52,7 @@ accept / partial / reject  ── reject 可申诉，partial 只抽有价值部�
 ## 🧩 已实现的功能
 
 - **多格式文档导入**：PDF（含扫描件逐页视觉识别）、DOCX、PPTX、Markdown（带本地图片）、TXT、CSV、图片（视觉转写）、HTML；`.doc`/`.xlsx`/`.xls` 显式拒绝并给转换提示
-- **视频→笔记**：B 站 / 抖音链接导入，faster-whisper 异步转写 + PySceneDetect 场景抽帧 + 视觉逐字转录 + 真嵌图，导入全程白盒进度日志
+- **视频→笔记**：B 站 / 抖音链接导入，Qwen3-ASR 异步转写 + PySceneDetect 场景抽帧 + 视觉逐字转录 + 真嵌图，导入全程白盒进度日志
 - **三道准入闸**：G0 解析 / G1 价值 / G2 归属，便宜的先跑早退
 - **混合检索**：pgvector 向量 + pg_trgm 全文 + RRF 融合重排，small-to-big 喂给 LLM
 - **问答主界面（agent 模式）**：SSE 流式回答、引用笔记出处、会话进 URL、`[NO_KB]` 兜底不拒答、灯箱放大、📎 对话附件（大文件分层分析）、长对话分段摘要（保前缀缓存）、会话按最近活跃排序（每用户只保留最新 50 个）、**会话右键菜单**（重命名/导出 Markdown/删除）、问答复用 agent 工具循环（LLM 自主换词再搜/何时转联网，预算与引用校验在代码层）
@@ -73,7 +73,7 @@ accept / partial / reject  ── reject 可申诉，partial 只抽有价值部�
 | 向量 | 本地 `Qwen3-Embedding-0.6B`（1024 维，多语言，GPU 加速） |
 | 前端 | Vue 3 + TypeScript / Vite / Pinia（渲染：手写 markdown + KaTeX + mermaid + markmap + demo 沙箱） |
 | LLM | OpenAI 兼容协议（DeepSeek 等），每用户独立配置 |
-| 视频 | faster-whisper（small，GPU）+ PySceneDetect + Playwright（抖音免 cookie / B 站兜底） |
+| 视频 | Qwen3-ASR-0.6B + ForcedAligner（.venv-asr 子进程，GPU）+ PySceneDetect + Playwright（抖音免 cookie / B 站兜底） |
 | 基础设施 | Docker Compose（PostgreSQL + Redis） |
 
 ## 📁 目录

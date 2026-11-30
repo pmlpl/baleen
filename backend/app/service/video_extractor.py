@@ -1,15 +1,16 @@
-"""视频内容提取：下载 → ffmpeg 提取音频 → faster-whisper 转写
+"""视频内容提取：下载 → ffmpeg 提取音频 → Qwen3-ASR 子进程转写
 → PySceneDetect 场景检测抽帧 → DeepSeek-flash 视觉逐字转录 + 真嵌图。
 
 不依赖平台 AI 字幕系统（已证实不可靠），直接从视频本身提取内容：
 - 下载视频/音频（抖音 Playwright 免 cookie；B站 yt-dlp + 浏览器兜底）
-- ffmpeg 提取音频（16kHz mono WAV）→ faster-whisper（ctranslate2）转写，带时间戳段
+- ffmpeg 提取音频（16kHz mono WAV）→ **Qwen3-ASR-0.6B 子进程转写**（2026-11-30 换装批，
+  faster-whisper turbo 退役；独立 venv 的原因与显存预算见 ``asr_bridge.py`` 头注释），带时间戳段
 - **场景检测抽帧**（PySceneDetect ContentDetector threshold=27 HSV）替换固定间隔：
   每个场景中点抽 1 帧 + dHash 去重（同一幻灯片讲半天只留 1 帧）+ 上限 30 帧
 - **每帧视觉逐字转录**：DeepSeek-flash 逐字转录屏幕代码（保留缩进/符号）+ 描述图/动画
 - 帧字节经 ``store_media`` 内容寻址存库 → markdown 里插 ``![alt](baleen-image:N)`` 真嵌图
   （按 transcript 时间戳对齐到段；下游 G0/organizer 用 baleen-image:N 往返还原 image 块）
-- 合并：whisper 转写（文字）+ 关键帧（嵌图 + 文字层）→ 富 markdown
+- 合并：转写（文字）+ 关键帧（嵌图 + 文字层）→ 富 markdown
 
 ⚠️ 较慢（3-5 分钟视频约需 1-3 分钟；长视频十几分钟可接受），异步后台执行。
 """
@@ -43,10 +44,6 @@ def _extract_url(text: str) -> str:
     return m.group(0) if m else text
 
 
-# whisper 模型懒加载（第一次调用时加载，后续复用）
-_whisper_model = None
-_whisper_device = ""  # 当前模型所在设备（"cuda"/"cpu"），GPU 推理失败退 CPU 后据此跳过重试
-
 # 场景检测抽帧参数（替换旧的固定间隔抽帧）
 # ContentDetector threshold=27（HSV 差异，PySceneDetect 默认值）；min_scene_len 防闪烁
 SCENE_THRESHOLD = 27.0
@@ -57,11 +54,6 @@ MAX_SCENE_FRAMES = 30
 DHASH_DEDUP_THRESHOLD = 5
 # 算 dHash 前裁掉底部比例：视频字幕条常驻底部，字幕逐句变会让同一画面判成不同帧
 DHASH_CROP_BOTTOM = 0.25
-# faster-whisper 模型名（2026-11-22 转写治本批：small → large-v3-turbo——spike 实测
-# 专名原生准确率接近 large-v3、速度等同 small（RTF 34x）、显存 Δ2.3GB（6G 卡贴上限）；
-# large-v3 full 在本卡 2.7 倍实时+加载 63min，淘汰。模型文件预置在仓库根之外的
-# models/faster-whisper-large-v3-turbo/（.env WHISPER_MODEL_DIR 指路，禁运行时在线下载）
-WHISPER_MODEL = "large-v3-turbo"
 
 
 @dataclass
@@ -117,61 +109,6 @@ class VideoContent:
     # 代替「纯黑占位框」。存的是本项目 media 的内容寻址 key（**不是**抖音原始 URL ——
     # 那是两周过期的签名链）。目前只有抖音路径能拿到；其他平台留 None。
     cover_key: str | None = None
-
-
-def _load_whisper(device: str):
-    """按设备构建 faster-whisper 模型。GPU 用 float16，CPU 用 int8。
-
-    模型来源优先取 settings.whisper_model_dir（本地目录，spike 实测 load 4.3s；
-    生产禁止运行时在线下载——spike 实测在线 load 63min 教训），未配置/目录不存在
-    则退回 hub 模型名（首次会在线下载，HF 需代理）。
-    """
-    from faster_whisper import WhisperModel
-
-    model_source = WHISPER_MODEL
-    local_dir = get_settings().whisper_model_dir
-    if local_dir and Path(local_dir).exists():
-        model_source = local_dir
-    elif local_dir:
-        log.warning(
-            "WHISPER_MODEL_DIR=%s 不存在,退回 hub 模型名 %s(可能在线下载)", local_dir, WHISPER_MODEL
-        )
-
-    if device == "cuda":
-        return WhisperModel(model_source, device="cuda", compute_type="float16")
-    return WhisperModel(model_source, device="cpu", compute_type="int8")
-
-
-def _register_cuda_dll_dirs() -> None:
-    """Windows: ctranslate2 动态加载 cublas64_12.dll/cudnn，但 DLL 在 torch/lib 里不在 PATH 上。
-
-    先 import torch（把 CUDA 运行时加载进进程），再显式注册 torch/lib 为 DLL 搜索目录。
-    两者都失败也不致命——WhisperModel 会再抛错，由上层降级到 CPU。
-    """
-    import os
-
-    try:
-        import torch
-
-        lib_dir = Path(torch.__file__).parent / "lib"
-        if lib_dir.exists():
-            os.add_dll_directory(str(lib_dir))
-    except Exception:  # noqa: BLE001 —— torch 都没有则 CUDA 必然不可用，交给上层降级
-        pass
-
-
-def _get_whisper_model():
-    """懒加载 faster-whisper 模型（全局单例复用；先试 CUDA float16，失败退 CPU int8）。"""
-    global _whisper_model, _whisper_device
-    if _whisper_model is None:
-        _register_cuda_dll_dirs()
-        try:
-            _whisper_model = _load_whisper("cuda")
-            _whisper_device = "cuda"
-        except Exception:  # noqa: BLE001 —— CUDA/cuDNN 不可用（无卡/驱动/DLL 缺失）退 CPU
-            _whisper_model = _load_whisper("cpu")
-            _whisper_device = "cpu"
-    return _whisper_model
 
 
 def download_video(
@@ -241,7 +178,7 @@ def download_audio(
 ) -> Path:
     """用 yt-dlp 只下载音频（m4a），返回音频文件路径。
 
-    音频文件小（~8MB/10分钟），下载快。whisper 只需要音频。
+    音频文件小（~8MB/10分钟），下载快。转写只需要音频。
     cookies_str 用于抖音等需要 cookie 字符串的平台（B站用 sessdata）。
     cookies_file 是现成 Netscape cookie 文件路径（优先级最高，B站风控兜底收获的）。
     """
@@ -354,7 +291,7 @@ def _write_cookie_string(cookies_str: str, output_dir: Path) -> Path:
 
 
 def extract_audio(video_path: Path, output_dir: Path) -> Path:
-    """用 ffmpeg 从视频提取音频（16kHz mono WAV，whisper 要求）。"""
+    """用 ffmpeg 从视频提取音频（16kHz mono WAV，转写模型要求）。"""
     audio_path = output_dir / "audio.wav"
     subprocess.run(
         [
@@ -378,34 +315,15 @@ def extract_audio(video_path: Path, output_dir: Path) -> Path:
 
 
 def transcribe_audio(audio_path: Path) -> list[dict]:
-    """用 faster-whisper 转写音频，返回段列表 [{start, end, text}]（下游拼 markdown 依赖此结构）。
+    """Qwen3-ASR 子进程转写，返回段列表 [{start, end, text}]（下游拼 markdown 依赖此结构）。
 
-    GPU 模型构造成功但推理时报错（Windows 上 cuDNN 版本不匹配的典型表现）→
-    自动退 CPU int8 重建模型重跑一次；CPU 模型再报错则原样抛出。
+    引擎细节（独立 venv 的原因/显存预算/时间戳来源）见 ``asr_bridge.py`` 头注释；
+    语言自动检测在子进程内 language=None（8093 教训：zh 强制对英文视频是灾难放大器）；
+    GPU→CPU 降级也在子进程内部（旧 whisper 双重退避同款）。
     """
-    global _whisper_model, _whisper_device
+    from app.service.asr_bridge import transcribe_audio as _bridge_transcribe
 
-    def _run(model) -> list[dict]:
-        segments_iter, _info = model.transcribe(
-            str(audio_path),
-            language=None,  # 自动检测（2026-11-22 治本批：zh 强制对英文视频是灾难放大器——
-            # 8093 英文演讲被按中文强解码，专名错字 ≥20；spike 实测 None 零速度代价）
-        )
-        return [
-            {"start": seg.start, "end": seg.end, "text": seg.text.strip()}
-            for seg in segments_iter
-            if seg.text.strip()
-        ]
-
-    model = _get_whisper_model()
-    try:
-        return _run(model)
-    except Exception:
-        if _whisper_device != "cuda":
-            raise
-        _whisper_model = _load_whisper("cpu")
-        _whisper_device = "cpu"
-        return _run(_whisper_model)
+    return _bridge_transcribe(audio_path)
 
 
 # ------------------------------------------------- 转写 LLM 自校正（2026-11-22 治本批）
@@ -1000,7 +918,7 @@ def build_video_markdown(
     frame_contents: list[FrameContent],
     url: str,
 ) -> str:
-    """合并 whisper 转写 + 关键帧（嵌图标记 + 文字层）→ 富 markdown。
+    """合并转写文本 + 关键帧（嵌图标记 + 文字层）→ 富 markdown。
 
     关键帧按时间戳对齐到 transcript 段（最近前置时间戳）：在对应字幕前插入
     帧的文字层（逐字转录的代码）+ ``![alt](baleen-image:N)`` 图片标记。
@@ -1112,8 +1030,8 @@ def _content_from_media(
     try:
         wav_path = extract_audio(audio_path, output_dir)
         if progress_cb:
-            # est=视频时长是保守上限（faster-whisper 通常数倍于实时），前端据此插值画进度条
-            progress_cb("whisper 转写中…", 30, est_seconds=duration_s)
+            # est=视频时长是保守上限（Qwen3-ASR 批量约 30× 实时），前端据此插值画进度条
+            progress_cb("语音转写中…", 30, est_seconds=duration_s)
         transcript_segments = transcribe_audio(wav_path)
         # LLM 自校正（2026-11-22 治本批）：转写后、画面识别前，盲修专名错听并留痕；
         # 内部任何失败都降级用原转写（不抛），留痕由 worker 写进 parse_meta
@@ -1222,7 +1140,7 @@ def _extract_generic_content(
     duration = info["duration"]
     resolved_url = info["webpage_url"]
 
-    # 时长检查：faster-whisper small GPU ~15x 实时后，瓶颈在下载——
+    # 时长检查：转写 GPU ~30x 实时后，瓶颈在下载——
     # 上限 90 分钟（worker timeout=7200（2 小时）够全程）。
     MAX_WHISPER_DURATION = 5400  # 90 分钟
     if duration > MAX_WHISPER_DURATION:
@@ -1279,7 +1197,7 @@ def extract_video_content(
     bilibili_login_cb=None,
     cover_cb=None,
 ) -> VideoContent:
-    """主入口：路由平台 → 提取 → whisper 转写 →（可选）帧 → markdown。
+    """主入口：路由平台 → 提取 → 转写 →（可选）帧 → markdown。
 
     - 抖音：Playwright 拦截详情接口，免 cookie（douyin_extractor.py）
     - B站/其他：yt-dlp；**B站风控(页面级 412)失败时自动兜底**——

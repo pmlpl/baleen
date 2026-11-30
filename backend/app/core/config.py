@@ -40,9 +40,12 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     # bge-large-zh-v1.5 的本地 HF cache 路径(AGENTS.md §6:.env.example 有,代码不许硬编码绝对路径)
     embedding_model_path: str = ""
-    # faster-whisper large-v3-turbo 的本地模型目录(2026-11-22 转写治本批:生产禁运行时在线
-    # 下载——spike 实测在线 load 63min 教训;未配置/目录不存在退回 hub 模型名,首次会在线下载)
-    whisper_model_dir: str = ""
+    # Qwen3-ASR 转写(2026-11-30 换装批,faster-whisper turbo 退役):全部留空自动派生
+    # (仓库根外 models/ + backend/.venv-asr),显式配置用于非标布局;引擎细节见
+    # app/service/asr_bridge.py 与 asr_worker.py 头注释
+    asr_model_dir: str = ""  # Qwen3-ASR-0.6B 目录(默认 <仓库根>/../models/Qwen3-ASR-0.6B)
+    asr_aligner_dir: str = ""  # Qwen3-ForcedAligner-0.6B 目录(时间戳硬依赖)
+    asr_python: str = ""  # 转写 venv 的 python(默认 backend/.venv-asr/Scripts/python.exe)
     # 首答提速:API 进程启动后后台线程预加载嵌入模型(消除第一问的冷启动等待)
     embed_warmup_on_startup: bool = True
     # 评测候选自动归档(C 路线「使用即积累」):真实导入完成后把原文件副本归档进

@@ -235,11 +235,11 @@ class SourceStatus(BaseModel):
     g2_skipped: bool
     # 导入时是否跑过标题结构二次加工
     headings_rewritten: bool
-    # 视频异步提取进度（下载音频中/whisper转写中/❌错误），非视频导入为 None
+    # 视频异步提取进度（下载音频中/语音转写中/❌错误），非视频导入为 None
     video_stage: str | None = None
     video_progress: int | None = None  # 0-100，前端画进度条
-    video_est_seconds: int | None = None  # whisper 阶段预计耗时（前端据此插值）
-    # 白盒日志：提取+整理全程的阶段性条目（排队→下载→whisper→识别画面→解析完成→AI整理）
+    video_est_seconds: int | None = None  # 转写阶段预计耗时（前端据此插值）
+    # 白盒日志：提取+整理全程的阶段性条目（排队→下载→转写→识别画面→解析完成→AI整理）
     video_log: list[VideoLogEntry] | None = None
     # 视频封面（2026-11-26）：抖音等不支持内嵌播放的平台，前端拿它渲染海报卡
     # 代替纯黑占位框。值是**可直接当 img src 用的相对 URL**（/api/media/{key}），
