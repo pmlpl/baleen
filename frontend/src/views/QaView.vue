@@ -32,8 +32,8 @@ import type {
   QaSessionItem,
   SaveNoteRequest,
 } from '../api/qa'
-import { createProject, listProjects, setSessionProject } from '../api/projects'
-import type { ProjectItem } from '../api/projects'
+import { browsePath, createProject, listProjects, setSessionProject } from '../api/projects'
+import type { BrowseResult, ProjectItem } from '../api/projects'
 import { renderMarkdown } from '../utils/markdown'
 
 import NotePicker from '../components/NotePicker.vue'
@@ -113,24 +113,36 @@ const notePicker = ref(false)
 const pickerNotes = ref<NoteListItem[]>([])
 const pickerLoading = ref(false)
 
-/** 项目选择器(「📁」按钮唤起);选用后整段会话带项目,AI 才能读项目里的代码和文档 */
+/** 项目选择器(「📁」按钮唤起):web 版目录浏览器(后端在本机,由它列目录) */
 const projectPicker = ref(false)
 const projects = ref<ProjectItem[]>([])
-const projectsLoading = ref(false)
-const addingProject = ref(false)
 /** 本会话选用的项目;null = 纯问答。
  *  已有会话立即落库;新会话(还没发过消息)暂存,首问创建会话时随 project_id 带上(v49)。 */
 const activeProject = ref<ProjectItem | null>(null)
+const browse = ref<BrowseResult | null>(null)
+const browsing = ref(false)
+const browseError = ref('')
+const selectingFolder = ref(false)
+
+async function loadBrowse(path: string | null): Promise<void> {
+  browsing.value = true
+  browseError.value = ''
+  try {
+    browse.value = await browsePath(path ?? '')
+  } catch (error) {
+    browseError.value = describeApiError(error)
+  } finally {
+    browsing.value = false
+  }
+}
 
 async function openProjectPicker(): Promise<void> {
   projectPicker.value = true
-  projectsLoading.value = true
+  if (browse.value === null) await loadBrowse(null)
   try {
     projects.value = await listProjects()
   } catch (error) {
     errorText.value = describeApiError(error)
-  } finally {
-    projectsLoading.value = false
   }
 }
 
@@ -151,18 +163,21 @@ async function pickProject(project: ProjectItem | null): Promise<void> {
   activeProject.value = project
 }
 
-/** 弹层里「导入」:建项目成功即视为选中(导入的唯一入口在这里) */
-async function onPickAdd(form: { name: string; root: string }): Promise<void> {
-  if (addingProject.value) return
-  addingProject.value = true
+/** 浏览器里「选定此文件夹」:建项目(名称自动=文件夹名)并选中;
+ *  已经添加过的(400)不报错,直接选中那一条 */
+async function pickFolder(root: string): Promise<void> {
+  if (selectingFolder.value || root === '') return
+  selectingFolder.value = true
   try {
-    const created = await createProject(form.name, form.root)
+    const created = await createProject(root)
     projects.value = [created, ...projects.value]
     await pickProject(created)
-  } catch (error) {
-    errorText.value = describeApiError(error)
+  } catch {
+    const hit = (await listProjects()).find((p) => p.root === root)
+    if (hit !== undefined) await pickProject(hit)
+    else browseError.value = `这个文件夹添加不了:${root}`
   } finally {
-    addingProject.value = false
+    selectingFolder.value = false
   }
 }
 
@@ -806,16 +821,19 @@ function closeLightbox(): void {
             @close="closeNotePicker"
             @select="pickNote"
           />
-          <!-- 项目选择器:选定后整段会话带项目,AI 用 list_dir/read_file/grep_code 自己翻代码和文档;
-               导入(名称+路径)也在这里,设置页只做管理 -->
+          <!-- 项目选择器:web 版目录浏览器(后端列目录),选定后整段会话带项目,
+               AI 用 list_dir/read_file/grep_code 自己翻代码和文档 -->
           <ProjectPicker
             :open="projectPicker"
             :projects="projects"
-            :loading="projectsLoading"
-            :adding="addingProject"
+            :browse="browse"
+            :browsing="browsing"
+            :browse-error="browseError"
+            :selecting="selectingFolder"
             @close="projectPicker = false"
             @select="pickProject"
-            @add="onPickAdd"
+            @navigate="loadBrowse"
+            @pick-folder="pickFolder"
           />
           <!-- 输入壳:chips 和文字同框(用户视角 = 文件圆角框嵌在句子里);
                壳本身长得像 input,真输入框无边框透明藏在里面 -->

@@ -226,3 +226,43 @@ def test_session_detail_returns_active_project(env: SimpleNamespace, tmp_path) -
     after = env.client.get(f"/api/qa/sessions/{sid}", headers=headers).json()
     assert after["active_project_id"] == pid
     assert after["active_project_name"] == "详情项目"
+
+
+def test_browse_root_lists_drives(env: SimpleNamespace) -> None:
+    """browse 无参 = 盘符根(is_root=True,drives 是盘符列表;结构断言不绑具体盘符)。"""
+    body = env.client.get("/api/projects/browse").json()
+    assert body["is_root"] is True
+    assert body["path"] == ""
+    assert body["parent"] is None
+    assert isinstance(body["drives"], list)
+
+
+def test_browse_lists_subdirs_only(env: SimpleNamespace, tmp_path) -> None:
+    """browse 一个目录:只列子目录(文件不列、$ 开头系统目录不列、符号链接不追)。"""
+    (tmp_path / "sub_a").mkdir()
+    (tmp_path / "sub_b").mkdir()
+    (tmp_path / "$RECYCLE.BIN").mkdir()
+    (tmp_path / "a_file.txt").write_text("not a dir", encoding="utf-8")
+    body = env.client.get("/api/projects/browse", params={"path": str(tmp_path)}).json()
+    assert body["is_root"] is False
+    assert body["entries"] == ["sub_a", "sub_b"]
+    # parent:tmp_path 的上一级(能往回走)
+    assert body["parent"] == os.path.dirname(os.path.normpath(str(tmp_path)))
+
+
+def test_browse_rejects_missing_dir(env: SimpleNamespace, tmp_path) -> None:
+    resp = env.client.get("/api/projects/browse", params={"path": str(tmp_path / "nope")})
+    assert resp.status_code == 422
+    assert "目录不存在" in resp.json()["detail"]
+
+
+def test_create_derives_name_from_folder(env: SimpleNamespace, tmp_path) -> None:
+    """name 缺省 = 路径末段文件夹名(主人 2026-11-30 拍板:项目名就是文件夹名,不另填)。"""
+    (tmp_path / "my_project").mkdir()
+    created = env.client.post("/api/projects", json={"root": str(tmp_path / "my_project")})
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "my_project"
+    # 显式传 name 仍然生效(不强制覆盖)
+    other = env.client.post("/api/projects", json={"name": "自定义名", "root": str(tmp_path)})
+    assert other.status_code == 201
+    assert other.json()["name"] == "自定义名"

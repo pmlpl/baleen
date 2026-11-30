@@ -1,6 +1,8 @@
 /**
- * 项目目录接口。GET/POST/DELETE /api/projects + PATCH 会话选用。
+ * 项目目录接口。GET/POST/DELETE /api/projects + browse 目录浏览 + PATCH 会话选用。
  * 只存「名称 + 绝对路径」:后端跑在本机,agent 按路径直接读磁盘,不复制文件。
+ * 浏览器拿不到文件夹选择对话框的真实路径(webkitdirectory 只给相对路径),
+ * 所以「选文件夹」由后端列目录(就在本机),前端做成地址栏+目录列表。
  */
 import { http } from './http'
 
@@ -11,16 +13,30 @@ export interface ProjectItem {
   root: string
 }
 
+/** browse 一层目录(只列子目录名,不含文件);path 为空 = 盘符根 */
+export interface BrowseResult {
+  is_root: boolean
+  path: string
+  parent: string | null
+  entries: string[]
+  drives: string[]
+}
+
 export function listProjects(): Promise<ProjectItem[]> {
   return http.get<ProjectItem[]>('/projects')
 }
 
-export function createProject(name: string, root: string): Promise<ProjectItem> {
-  return http.post<ProjectItem>('/projects', { name, root })
+/** 添加项目。name 缺省 = 路径末段文件夹名(项目名就是文件夹名,不另填) */
+export function createProject(root: string, name?: string): Promise<ProjectItem> {
+  return http.post<ProjectItem>('/projects', name === undefined ? { root } : { name, root })
 }
 
 export function deleteProject(id: number): Promise<null> {
   return http.del<null>(`/projects/${id}`)
+}
+
+export function browsePath(path: string): Promise<BrowseResult> {
+  return http.get<BrowseResult>(`/projects/browse?path=${encodeURIComponent(path)}`)
 }
 
 /**

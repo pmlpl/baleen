@@ -12,6 +12,7 @@
 | B1 | 登录/注册无速率限制 | 未实现（裁决 descope） | 加限流：连续失败后指数退避或 IP+账号双维计数（可用现有 Redis 实现，不引新依赖） | `backend/app/api/auth.py` |
 | B4 | jwt_secret 有开发默认值 | `"dev-only-insecure-secret-change-me"`（`backend/app/core/config.py:61`） | 启动时校验：非 DEBUG 环境且 secret 为默认值 → 拒绝启动 | `backend/app/core/config.py` |
 | B2 | `GET /media/{key}` 无鉴权 | capability 模式（64 位 sha256 key 不可枚举，docstring 已写明取舍） | 二选一：① 接受 capability 模式并写入部署文档（key 不进日志/不进公开笔记）② 加 CurrentOwnerDep 鉴权 | `backend/app/api/library.py:447` |
+| B6 | `GET /api/projects/browse` 可浏览全盘目录名 | 任何登录用户都能浏览本机目录名（只名不含内容；v50 加，本机部署可接受——与 B1/B2/B4 descope 同依据） | 公网部署前必须收紧：限定在已登记项目根内 / 加管理员校验 / 或直接下线该端点（「📁」弹层退回手填路径） | `backend/app/api/projects.py` |
 
 ## ⚠️ 建议项（上线前评估）
 
