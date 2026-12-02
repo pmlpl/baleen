@@ -1146,7 +1146,7 @@ def _extract_generic_content(
     if duration > MAX_WHISPER_DURATION:
         minutes = duration // 60
         raise RuntimeError(
-            f"视频时长 {minutes} 分钟，超过 whisper 模式 60 分钟上限。"
+            f"视频时长 {minutes} 分钟，超过 whisper 模式 90 分钟上限。"
             "whisper 转写长视频需要较长时间，请选择较短的视频。"
         )
 

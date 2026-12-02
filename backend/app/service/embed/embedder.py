@@ -78,7 +78,7 @@ def _load_unlocked() -> SentenceTransformer:
 
 
 def count_tokens(text: str) -> int:
-    """用 bge tokenizer 实算 token 数(ADR 0004 §6:chunks_truncated 必须用真 tokenizer)。"""
+    """用嵌入模型 tokenizer 实算 token 数(ADR 0004 §6:chunks_truncated 必须用真 tokenizer)。"""
     tokenizer = _load().tokenizer
     return len(tokenizer(text, truncation=False)["input_ids"])
 

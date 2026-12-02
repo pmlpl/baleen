@@ -16,7 +16,7 @@ from .embedder import (
 # 落库到 embeddings.model 列的名字,取 EMBEDDING_MODEL_PATH 的目录名——单一真源:
 # 换模型 = 改 .env 路径 + 回填(检索按 model 过滤,旧模型向量行留在库里不参与检索,
 # 取证可查,不算污染;该表主键 (chunk_id, model) 天然支持多模型共存)。
-EMBEDDING_MODEL = Path(get_settings().embedding_model_path or "").name or "bge-large-zh-v1.5"
+EMBEDDING_MODEL = Path(get_settings().embedding_model_path or "").name or "Qwen3-Embedding-0.6B"
 
 __all__ = [
     "EMBEDDING_MODEL",

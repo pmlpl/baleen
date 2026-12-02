@@ -867,6 +867,7 @@ def _selftest_case_count() -> int | None:
             encoding="utf-8",
             errors="replace",
             timeout=120,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None

@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://baleen:baleen@localhost:5432/baleen"
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:5173"
-    # bge-large-zh-v1.5 的本地 HF cache 路径(AGENTS.md §6:.env.example 有,代码不许硬编码绝对路径)
+    # 嵌入模型本地目录(11-29 起 Qwen3-Embedding-0.6B);见 .env.example,不许硬编码绝对路径
     embedding_model_path: str = ""
     # Qwen3-ASR 转写(2026-11-30 换装批,faster-whisper turbo 退役):全部留空自动派生
     # (仓库根外 models/ + backend/.venv-asr),显式配置用于非标布局;引擎细节见
