@@ -27,6 +27,13 @@
   - [0010 问答链 agent 自主权边界](docs/adr/0010-qa-agent-harness.md)
   - [0011 项目目录问答](docs/adr/0011-project-directory-tools.md)
 - [笔记格式规范](docs/note-format.md) — 完整笔记契约（格式层+内容层），人/AI 写笔记前必读；charter 由问卷生成存 DB，不再独立成文件
+- [部署前的必检清单](docs/deployment-checklist.md) — 一旦要部署到任何非本机环境，B1/B2/B4/B6 等 descope 项全部自动重启，逐项过完才许上线
+
+## 审查与提案（历史档案，不回改）
+
+- [全库审查 2026-11-23](docs/review-2026-11-23.md) — A/B/C 三级问题清单 + 主人 descope 裁决（部署清单的来源）
+- [全库审查 2026-11-26](docs/review-2026-11-26.md) — 复评：1 条撤回、1 条降级为 S3，教训「安全面推断必须读全函数上下文」
+- 提案：[AI 结构图](docs/proposal-ai-diagrams.md) · [B 站 SESSDATA](docs/proposal-bilibili-sessdata.md)
 
 ## 交付历史
 
@@ -47,6 +54,6 @@
 
 ## 维护工具（脚本，非文档）
 
-- `scripts/doc_lint.py` — 文档一致性检查（交付前必跑，0 ERROR）。14 项检查，其中**四条防漂移闸**（2026-11-29 加）：①活文档引用的文件/符号是否还存活、职责是否已搬走；②prompt 教模型的产品围栏是否都在 `docs/note-format.md` 登记；③活文档对码台账是否超期；④**改动耦合**——你改了某文件、某份契约文档正描述着它时就点名提醒（把「记得复核」变成「不做就报出来」）
-- `scripts/test_doc_lint_checks.py` — 上述四条闸的**自证测试**（**29 条**，口径=`pytest --collect-only`）（注入假漂移必须报红 + 干净状态必须报绿）。闸自己不测等于没通电；CI 与 pre-commit 都跑
+- `scripts/doc_lint.py` — 文档一致性检查（交付前必跑，0 ERROR）。15 项检查，其中**五条防漂移闸**（2026-11-29 加前四条，11-30 加第五条）：①活文档引用的文件/符号是否还存活、职责是否已搬走；②prompt 教模型的产品围栏是否都在 `docs/note-format.md` 登记；③活文档对码台账是否超期；④**改动耦合**——你改了某文件、某份契约文档正描述着它时就点名提醒（把「记得复核」变成「不做就报出来」）；⑤**数字副本**——基线/检查项数/自证条数/端点这类「当前值」写在哪都必须等于从代码算出的真源（同一份文件里两个数、glossary 停在旧值，这类漂移它专抓）
+- `scripts/test_doc_lint_checks.py` — 上述五条闸的**自证测试**（**38 条**，口径=`pytest --collect-only`）（注入假漂移必须报红 + 干净状态必须报绿）。闸自己不测等于没通电；CI 与 pre-commit 都跑
 - `scripts/doc_backfill.py` — 从 git log 生成待填交付块骨架

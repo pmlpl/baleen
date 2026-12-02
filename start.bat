@@ -11,7 +11,20 @@ echo [1/4] Starting database and Redis...
 cd /d "%~dp0backend"
 docker compose up -d
 if errorlevel 1 (
-  echo   ERROR: docker compose failed. Is Docker Desktop running?
+  echo.
+  echo   ERROR: docker compose failed. Diagnosing...
+  docker info >nul 2>&1
+  if errorlevel 1 (
+    echo     Docker Desktop is not running. Start it and re-run this script.
+  ) else (
+    echo     Docker Desktop IS running, so the db/redis images most likely failed
+    echo     to pull - Docker Hub is unreachable without a proxy.
+    echo     Fix A: start your proxy app, then re-run this script.
+    echo     Fix B: no proxy? load images copied from a configured machine:
+    echo       save there : docker save -o baleen-images.tar pgvector/pgvector:pg17 redis:7-alpine
+    echo       load here  : docker load -i baleen-images.tar
+  )
+  echo     The full docker error is printed above.
   pause
   exit /b 1
 )

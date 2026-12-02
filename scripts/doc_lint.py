@@ -831,24 +831,122 @@ def check_doc_change_coupling() -> None:
     )
 
 
+# ------------------------------------- 15. 数字副本:同一个数写在多处必须同值
+# 为什么加(2026-11-30 全库漂移审计):7 处真漂移里 4 处是同一个病——「一个数写
+# 在好几处,只同步了一处」。doc_lint 原先只认 STATUS 那**一处**加粗声明,于是:
+#   · STATUS 自己的「测试基线」代码块写 796(加粗真源早已 837)——同一份文件两个数
+#   · glossary 基线词条停在 775(落后 62)
+#   · NAVIGATION 自证测试数写 29(实际 31,CI 加了两条基线闸后没跟)
+# 这些副本漂了闸一声不吭。本条把「当前值」类数字全部对**计算出的真源**核验:
+#   真源 = 代码/仓库现状,不是另一份文档(文档互抄只会一起错)
+# 历史记录不受影响:轨迹里的 `→ **423**`、变更记录里的「796→837」都不匹配下列形状。
+NUMERIC_COPY_SHAPES: list[tuple[str, str, str]] = [
+    # (正则, 真源 key, 人话名)  —— 只收「约定为当前值」的写法,历史叙述不匹配
+    (r"基线\s*\*\*(\d{2,4})\s*passed\*\*", "baseline", "当前基线"),
+    (r"当前\s*\*\*(\d{2,4})\s*passed", "baseline", "当前基线"),
+    (r"(\d{2,4})\s*passed,?\s*1\s*xfailed", "baseline", "当前基线"),
+    (r"(\d{1,2})\s*项检查", "lint_checks", "doc_lint 检查项数"),
+    (r"自证测试[^\n]{0,20}?\*\*(\d{1,3})\s*条\*\*", "selftest_cases", "闸自证测试条数"),
+    (r"(\d{1,3})\s*个端点", "endpoints", "API 端点总数"),
+]
+
+
+def _selftest_case_count() -> int | None:
+    """self-证测试的真实条数 —— 口径就是 pytest --collect-only(含 parametrize 展开)。
+
+    静态数 `def test_` 会漏掉 parametrize 展开的用例(实测 25 vs 31),所以真跑收集。
+    收集失败返回 None(由调用方降级成 WARN,不许静默跳过)。
+    """
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "scripts/test_doc_lint_checks.py",
+             "--collect-only", "-q", "-p", "no:cacheprovider"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"(\d+)\s+tests?\s+collected", proc.stdout + proc.stderr)
+    return int(m.group(1)) if m else None
+
+
+def _numeric_truth() -> dict[str, int | None]:
+    """每个真源都从仓库现状算出来,不从另一份文档抄。"""
+    baseline_m = re.search(r"基线\s*\*\*(\d{2,4})\s*passed\*\*", read("STATUS.md"))
+    endpoints = sum(
+        len(re.findall(r"@router\.(get|post|put|patch|delete)\(", p.read_text(encoding="utf-8")))
+        for p in (ROOT / "backend" / "app" / "api").glob("*.py")
+    )
+    return {
+        "baseline": int(baseline_m.group(1)) if baseline_m else None,
+        "lint_checks": len(ALL_CHECKS),
+        "selftest_cases": _selftest_case_count(),
+        "endpoints": endpoints,
+    }
+
+
+def check_numeric_copies() -> None:
+    truth = _numeric_truth()
+    unknown = sorted(k for k, v in truth.items() if v is None)
+    if unknown:
+        add(WARN, "数字副本", f"这些真源算不出来,跳过比对：{'、'.join(unknown)}")
+
+    scanned = 0
+    for rel in LIVING_DOCS:
+        text = read(rel)
+        if not text:
+            continue
+        for line_no, line in enumerate(text.splitlines(), 1):
+            # 变更记录/历史轨迹是「当时的事实」,不回改——整行含箭头迁移写法就跳过
+            if "→" in line and re.search(r"\d+\s*→\s*\*?\*?\d+", line):
+                continue
+            for pattern, key, label in NUMERIC_COPY_SHAPES:
+                want = truth.get(key)
+                if want is None:
+                    continue
+                for found in re.findall(pattern, line):
+                    scanned += 1
+                    got = int(found)
+                    if got != want:
+                        add(
+                            ERROR,
+                            "数字副本",
+                            f"{rel}:{line_no} 写 {label} = {got}，真源算出 {want}"
+                            f"（同一个数别抄在多处；改不动就删掉副本，只留真源）",
+                        )
+    if scanned and not any(name == "数字副本" and lvl == ERROR for lvl, name, _ in results):
+        add(INFO, "数字副本", f"{scanned} 处当前值副本与真源一致")
+
+
+# 检查项注册表：顺序即执行顺序。注释里写死「N 项检查」的文档对的就是它的长度，
+# 所以增删检查项必须让文档跟着变(这条自我指涉不是炫技,是让「14 项」这类
+# 数字再也不会只是历史遗留的化石)
+ALL_CHECKS = (
+    check_api_version,
+    check_test_baseline,
+    check_endpoint_count,
+    check_log_coverage,
+    check_delivery_coverage,
+    check_freshness,
+    check_ledger_stats,
+    check_links,
+    check_no_dead_docs,
+    check_view_script_limit,
+    check_doc_code_refs,
+    check_fence_drift,
+    check_doc_review_ledger,
+    check_doc_change_coupling,
+    check_numeric_copies,
+)
+
+
 def main() -> int:
     quiet = "--quiet" in sys.argv
-    for fn in (
-        check_api_version,
-        check_test_baseline,
-        check_endpoint_count,
-        check_log_coverage,
-        check_delivery_coverage,
-        check_freshness,
-        check_ledger_stats,
-        check_links,
-        check_no_dead_docs,
-        check_view_script_limit,
-        check_doc_code_refs,
-        check_fence_drift,
-        check_doc_review_ledger,
-        check_doc_change_coupling,
-    ):
+    for fn in ALL_CHECKS:
         try:
             fn()
         except Exception as exc:  # 检查项自身崩了也要能看见

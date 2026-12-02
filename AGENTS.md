@@ -268,9 +268,9 @@ python eval/scripts/metrics.py --labels eval/inputs/labels.csv --preds eval/runs
 |---|---|---|---|
 | （空） | — | — | — |
 
-## §9.5 活文档对码（`doc_lint` 有两道闸盯着它）
+## §9.5 活文档对码（`doc_lint` 有三道闸盯着它）
 
-**为什么要有这一节**：`doc_lint` 能机械判定「文件没了 / 符号搬走了 / 围栏没登记 / 基线不一致」，
+**为什么要有这一节**：`doc_lint` 能机械判定「文件没了 / 符号搬走了 / 围栏没登记 / 基线不一致 / 同一个数写在多处不同值」，
 但**判不了「文档描述了一句根本不存在的话」**——比如 note-format.md §7 曾描述一道「导入流水线在
 rewrite 之后加格式校验」的环节，实际代码里从未实现。这类**语义漂移**由 AI 在交付时对码。
 
@@ -283,6 +283,7 @@ rewrite 之后加格式校验」的环节，实际代码里从未实现。这类
 |---|---|---|
 | `check_doc_change_coupling` | **你改了某份契约文档引用到的代码文件** | WARN 会直接点名「某份 docs 文档引用了你刚改的那个文件」——此刻你脑子里还有上下文，顺手对一遍成本最低 |
 | `check_doc_review_ledger` | 某份活文档**超 90 天**没对码 | 兜住「长期没人碰但已经漂了」的情况 |
+| `check_numeric_copies` | **基线条数 / 检查项数 / 自证用例数 / 端点数写错了** | ERROR。这些「当前值」可能被抄在 STATUS/glossary/NAV 好几处，只要有一处不等于从代码算出的真源就报红；历史迁移写法（`796→**830**`）自动豁免 |
 
 跑 `python scripts/doc_lint.py`，看到「改动耦合」WARN 就是**本次交付的必做项**，不是可看一眼的提示。
 
@@ -302,13 +303,13 @@ rewrite 之后加格式校验」的环节，实际代码里从未实现。这类
 | 活文档 | 上次对码日期 | 备注 |
 |---|---|---|
 | `docs/note-format.md` | 2026-11-30 | **遗留已清**：§7「rewrite 后加格式校验」确认从未实现 → 改成现状表+不做二次校验的取舍说明；附录 §2 编号/H1H4H5 改标「主链路=organizer.renumber_headings_in_blocks / outline 仅回填脚本 / 主链路不判」；§3 已补 mindmap/html/img 与图片 src 三形态 |
-| `docs/api.md` | 2026-11-30 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在。每批改端点必更 |
-| `docs/glossary.md` | 2026-11-30 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致。历史：对码曾抓出 organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项），已修 |
+| `docs/api.md` | 2026-11-30 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在。每批改端点必更；本轮修时长上限措辞（90 分钟正常路径 / 60 分钟风控兜底）与 v48 基线段 829→830 衔接 |
+| `docs/glossary.md` | 2026-11-30 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致。历史：对码曾抓出 organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项），已修；本轮修基线词条 775→837 |
 | `AGENTS.md` | 2026-11-29 | |
-| `STATUS.md` | 2026-11-29 | 每批必更 |
-| `NAVIGATION.md` | 2026-11-30 | 对码修正：自证测试数 25→29（以 pytest --collect-only 为准） |
+| `STATUS.md` | 2026-11-30 | 每批必更；本轮对码修「测试基线」代码块 796→837（加粗声明早已 837，代码块漏同步） |
+| `NAVIGATION.md` | 2026-11-30 | 对码修正：自证测试数 25→31（以 pytest --collect-only 为准；新增基线闸 2 条后又涨） |
 | `README.md` | 2026-11-30 | 对码修正：输出格式补 ```mindmap（原按库名写 markmap 易误解围栏名）与 ```img 生图 |
-| `docs/deployment-checklist.md` | 2026-11-26 | 未公网部署，暂不对码 |
+| `docs/deployment-checklist.md` | 2026-11-30 | 未公网部署，平时不对码；本轮修三处行号漂移（B4 config.py:61→69、B2 library.py:447→449、S2 upload.py:63→62、S3 video_extractor.py:682→777） |
 | `HANDOFF.md` | 2026-11-29 | 线间交接台，随用随更 |
 
 **提交信息**（Conventional Commits）

@@ -136,7 +136,7 @@
 ### 测试基线
 
 ```
-cd backend && uv run pytest -q     →  796 passed, 1 xfailed（2026-11-30 转写换装批实测;756[生图批]→760[存笔记图片链]→762[prompt 防回归 2]→775[封面批 13:cover 单测 12+管线钩子 1]→780[石头① run_import_async 五 stage 拆分:等价性测试 5 条]→785[石头② organize_note 双模式拆分:模式隔离等价性测试 5 条]→796[转写换装:test_asr 15 条(段构造 8+桥 7)-turbo 断言退役 4];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
+cd backend && uv run pytest -q     →  837 passed, 1 xfailed（2026-11-30 实测;756[生图批]→760[存笔记图片链]→762[prompt 防回归 2]→775[封面批 13:cover 单测 12+管线钩子 1]→780[石头① run_import_async 五 stage 拆分:等价性测试 5 条]→785[石头② organize_note 双模式拆分:模式隔离等价性测试 5 条]→796[转写换装:test_asr 15 条(段构造 8+桥 7)-turbo 断言退役 4]→830[项目目录问答:+34 测]→833[v49 首问带 project_id +3]→837[v50 目录浏览 +4;CI 修复批 +2 闸自证,基线不变];CI 同数——.github/workflows/ci.yml 的 grep 门必须与本行同步升降）
 ```
 
 基线轨迹：37 → 62 → 77 → 87 → 90 → 109 → 118 → 139（线 M）→ 176（线 Q 批1-8）
@@ -194,7 +194,7 @@ cd backend && uv run pytest -q     →  796 passed, 1 xfailed（2026-11-30 转�
 → **715**（C4:video_keep 白名单退役改 `video_` 前缀约定,前缀自动保留+例外键集合,专项测钉死;2026-11-26）
 → **720**（抖音封面批:封面优先级 origin>cover>dynamic/跳过非http/下载存 media 内容寻址 key/下载失败返 None 不炸导入/cover_cb 必须先于视频下载 5 测;2026-11-26）
 
-**任何新任务都不许把这个数降下来。**
+**任何新任务都不许把这个数降下来。**（本节为 2026-11-26 及更早的轨迹存档；2026-11-27 起的里程碑与当前基线见上方「测试基线」代码块。）
 
 ### 累计的已知限制（跨交付汇总，别重复踩）
 
@@ -211,6 +211,7 @@ cd backend && uv run pytest -q     →  796 passed, 1 xfailed（2026-11-30 转�
 8. **标题整理需要非推理模型** —— 推理模型（sensenva 等）会把 max_tokens 全用于 reasoning，
    `content` 返回空；实测 deepseek-flash 正常。这是模型特性，不是代码问题
 9. **标题整理只作用于新导入** —— 存量已由线 R 回填脚本一次性收口（15 篇：11 rewritten + 4 该跳），幂等；新导入仍自动整理
+10. **视频时长上限是双轨**：正常 yt-dlp 路径 90 分钟（`MAX_WHISPER_DURATION=5400`），B 站风控走 Playwright 浏览器兜底时仍是 60 分钟（`video_extractor.py` 兜底段 `media.duration_s > 3600`）；且正常路径的超限提示文案还写着「60 分钟上限」（值与文案不一致）。是否把兜底也放到 90 分钟 / 统一文案，待主人拍板（2026-11-30 文档审计发现）
 
 ### 累计的未决问题
 

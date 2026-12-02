@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -324,7 +325,9 @@ def test_change_coupling_warns_when_touching_referenced_file(monkeypatch):
 def test_change_coupling_silent_for_unreferenced_file(monkeypatch):
     """改了一个没被任何契约文档引用的文件 → INFO(不制造噪声)。"""
     mod = _load_lint()
-    monkeypatch.setattr(mod, "_changed_files", lambda: ["backend/app/service/img/nobody_cites_me.py"])
+    monkeypatch.setattr(
+        mod, "_changed_files", lambda: ["backend/app/service/img/nobody_cites_me.py"]
+    )
     mod.check_doc_change_coupling()
     assert _levels(mod, "改动耦合") == ["INFO"]
 
@@ -435,3 +438,133 @@ def test_baseline_sync_red_when_workflow_grep_drifts(monkeypatch):
     mod.check_test_baseline()
     assert "ERROR" in _levels(mod, "测试基线")
     assert "双处同步" in _msg(mod, "测试基线")
+
+
+# ------------------------------------------------------ 闸⑦ 数字副本一致性
+# 2026-11-30 全库漂移审计后补:7 处真漂移里 4 处同病——「一个数写多处，只同步一处」。
+# 原先闸只认 STATUS 那一处加粗声明,于是 STATUS 代码块/glossary/NAV 的副本漂了都看不见。
+
+
+def test_numeric_copies_green_on_current_repo():
+    """干净仓库:所有「当前值」副本都与算出来的真源同数。"""
+    mod = _load_lint()
+    mod.check_numeric_copies()
+    assert "ERROR" not in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+
+
+def test_numeric_copies_red_when_status_codeblock_baseline_drifts(monkeypatch):
+    """复现 2026-11-30 真漂移①:STATUS「测试基线」代码块写 796，加粗真源是 837。
+
+    同一份文件里两个数——原闸只认加粗那处,一声不吭。
+    """
+    mod = _load_lint()
+    real = mod.read
+    truth = mod._numeric_truth()["baseline"]
+    assert truth, "真源必须算得出来"
+
+    def stale_status(rel: str) -> str:
+        text = real(rel)
+        if rel == "STATUS.md":
+            return text.replace(
+                f"{truth} passed, 1 xfailed", f"{truth - 41} passed, 1 xfailed", 1
+            )
+        return text
+
+    monkeypatch.setattr(mod, "read", stale_status)
+    mod.check_numeric_copies()
+    assert "ERROR" in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+    assert "STATUS.md" in _msg(mod, "数字副本")
+
+
+def test_numeric_copies_red_when_glossary_baseline_drifts(monkeypatch):
+    """复现真漂移②:glossary 基线词条停在 775(落后 62)。"""
+    mod = _load_lint()
+    real = mod.read
+    truth = mod._numeric_truth()["baseline"]
+
+    def stale_glossary(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text.replace(f"当前 **{truth} passed", f"当前 **{truth - 62} passed", 1)
+        return text
+
+    monkeypatch.setattr(mod, "read", stale_glossary)
+    mod.check_numeric_copies()
+    assert "ERROR" in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+    assert "glossary" in _msg(mod, "数字副本")
+
+
+def test_numeric_copies_red_when_check_count_drifts(monkeypatch):
+    """检查项数自我指涉:文档写「14 项检查」而 ALL_CHECKS 已是 15 → ERROR。
+
+    加这条时真抓到 NAV/glossary 两处还在写 14。
+    """
+    mod = _load_lint()
+    real = mod.read
+    real_n = len(mod.ALL_CHECKS)
+
+    def stale_nav(rel: str) -> str:
+        text = real(rel)
+        if rel == "NAVIGATION.md":
+            return text.replace(f"{real_n} 项检查", f"{real_n - 1} 项检查", 1)
+        return text
+
+    monkeypatch.setattr(mod, "read", stale_nav)
+    mod.check_numeric_copies()
+    assert "ERROR" in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+    assert "检查项数" in _msg(mod, "数字副本")
+
+
+def test_numeric_copies_red_when_selftest_count_drifts(monkeypatch):
+    """复现真漂移③:NAV 写 29 条自证测试(实际 31,CI 加两条基线闸后没跟)。"""
+    mod = _load_lint()
+    real = mod.read
+    truth = mod._numeric_truth()["selftest_cases"]
+    assert truth, "自证条数必须真的收集得到"
+
+    def stale_nav(rel: str) -> str:
+        text = real(rel)
+        if rel == "NAVIGATION.md":
+            return text.replace(f"**{truth} 条**", f"**{truth - 2} 条**", 1)
+        return text
+
+    monkeypatch.setattr(mod, "read", stale_nav)
+    mod.check_numeric_copies()
+    assert "ERROR" in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+    assert "自证测试条数" in _msg(mod, "数字副本")
+
+
+def test_numeric_copies_ignores_history_arrows(monkeypatch):
+    """历史迁移写法 `796→**830**` 是「当时的事实」,不许当成当前值副本。"""
+    mod = _load_lint()
+    real = mod.read
+
+    def add_history(rel: str) -> str:
+        text = real(rel)
+        if rel == "docs/glossary.md":
+            return text + "\n\n历史:基线 796→**830**、端点 36→40 都已归档。\n"
+        return text
+
+    monkeypatch.setattr(mod, "read", add_history)
+    mod.check_numeric_copies()
+    assert "ERROR" not in _levels(mod, "数字副本"), _msg(mod, "数字副本")
+
+
+def test_numeric_copy_shapes_cover_known_drift_forms():
+    """防回退:四种真漂移的原始写法必须都被形状表覆盖(别把形状删窄了)。"""
+    mod = _load_lint()
+    samples = {
+        "baseline": [
+            "测试基线 **837 passed**（+1 xfailed）",
+            "当前 **775 passed +1 xfailed**",
+            "cd backend && uv run pytest -q → 796 passed, 1 xfailed（2026-11-30…）",
+        ],
+        "lint_checks": ["14 项检查，其中四条防漂移闸"],
+        "selftest_cases": ["上述四条闸的**自证测试**（**29 条**，口径=pytest）"],
+        "endpoints": ["✅ 41 个端点：healthz 1"],
+    }
+    for key, lines in samples.items():
+        pats = [p for p, k, _ in mod.NUMERIC_COPY_SHAPES if k == key]
+        assert pats, f"{key} 没有对应形状"
+        for line in lines:
+            assert any(re.search(p, line) for p in pats), f"形状覆盖不到:{line}"

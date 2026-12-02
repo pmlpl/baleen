@@ -2,7 +2,7 @@
 #
 # 做什么: 检查前置(uv/node/pnpm/docker)→ 建 .env → uv sync(主venv,Python由uv管理)
 #         → 建 .venv-asr(qwen-asr+torch cu126)→ pnpm install → docker compose up -d
-#         → alembic upgrade head(带 PG 就绪重试)。
+#         → alembic upgrade head(带 PG 就绪重试;失败透出真实报错并指路)。
 # 不自动做(需人工,脚本会提示): 装 Node/pnpm/Docker、放 models/(4.8GB)、.env 的 LLM key、
 #         注册首个账号、设置页配 LLM key。
 #
@@ -99,11 +99,30 @@ if ($missing.Count -gt 0) {
         if (-not $Dry) { pnpm install }
     } finally { Pop-Location }
 
+    $dbUp = $true
     if (-not $SkipDocker) {
         Push-Location $root
         try {
             Say "docker compose up -d (PostgreSQL + Redis)…"
-            if (-not $Dry) { docker compose up -d }
+            if (-not $Dry) {
+                docker compose up -d
+                if ($LASTEXITCODE -ne 0) {
+                    Say "  ⚠️ docker compose 失败,报错在上面。诊断:"
+                    docker info *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        Say "    Docker Desktop 在运行 —— 多半是 db/redis 镜像没拉下来(没开代理时到不了 Docker Hub)。"
+                        Say "    修法 A: 打开代理软件后重跑本脚本(还不行就在 Docker Desktop"
+                        Say "            Settings - Resources - Proxies 里配代理)。"
+                        Say "    修法 B: 没代理?从已配好的电脑拷镜像,免代理:"
+                        Say "      那边: docker save -o baleen-images.tar pgvector/pgvector:pg17 redis:7-alpine"
+                        Say "      这边: docker load -i baleen-images.tar  然后重跑本脚本"
+                    } else {
+                        Say "    Docker Desktop 没在运行。启动它(等鲸鱼图标),再重跑本脚本。"
+                    }
+                    Say "    数据库没起来 → 迁移先跳过,其余配置不受影响;库起来后手动: cd backend; uv run alembic upgrade head"
+                    $dbUp = $false
+                }
+            }
         } finally { Pop-Location }
     } else {
         Say "-SkipDocker: 不起容器(自行准备 PG/Redis, 并确认 .env 的 DATABASE_URL/REDIS_URL)。"
@@ -111,19 +130,33 @@ if ($missing.Count -gt 0) {
 
     Push-Location $backend
     try {
-        # docker compose up -d 是异步的,PG 可能要几秒才就绪;alembic 重试几次
-        Say "alembic upgrade head (数据库迁移)…"
-        if (-not $Dry) {
-            $done = $false
-            for ($i = 1; $i -le 5 -and -not $done; $i++) {
-                uv run alembic upgrade head *> $null
-                if ($LASTEXITCODE -eq 0) { $done = $true }
-                else {
-                    Say "  迁移失败(第 $i/5 次),PG 可能未就绪,3 秒后重试…"
-                    Start-Sleep -Seconds 3
+        if (-not $dbUp) {
+            Say "alembic upgrade head: 跳过(数据库容器没起来,见上面的修法)。"
+        } else {
+            # docker compose up -d 是异步的,PG 可能要几秒才就绪;alembic 重试几次
+            Say "alembic upgrade head (数据库迁移)…"
+            if (-not $Dry) {
+                $done = $false
+                $lastOut = ''
+                for ($i = 1; $i -le 5 -and -not $done; $i++) {
+                    $lastOut = (uv run alembic upgrade head 2>&1 | Out-String)
+                    if ($LASTEXITCODE -eq 0) { $done = $true }
+                    else {
+                        Say "  迁移失败(第 $i/5 次),PG 可能未就绪,3 秒后重试…"
+                        Start-Sleep -Seconds 3
+                    }
+                }
+                if (-not $done) {
+                    Say "  最后一次的完整报错:"
+                    Say $lastOut
+                    if ($lastOut -match 'ConnectionRefused') {
+                        Say "  ⚠️ 连不上数据库 —— db 容器没起来(最常见根因: 镜像没拉下来=没开代理)。"
+                        Say "     先解决上面 docker compose 的报错,再手动迁移: cd backend; uv run alembic upgrade head"
+                    } else {
+                        Say "  ⚠️ alembic 仍未成功,手动重看: cd backend; uv run alembic upgrade head"
+                    }
                 }
             }
-            if (-not $done) { Say "  ⚠️ alembic 仍未成功,检查 Docker 的 db 容器是否起来,再手动: cd backend; uv run alembic upgrade head" }
         }
     } finally { Pop-Location }
 }
