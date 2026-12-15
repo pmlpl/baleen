@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     asr_model_dir: str = ""  # Qwen3-ASR-0.6B 目录(默认 <仓库根>/../models/Qwen3-ASR-0.6B)
     asr_aligner_dir: str = ""  # Qwen3-ForcedAligner-0.6B 目录(时间戳硬依赖)
     asr_python: str = ""  # 转写 venv 的 python(默认 backend/.venv-asr/Scripts/python.exe)
+    asr_max_duration_s: int = 0  # 视频时长上限(秒);0=自动派生 180 分钟,可 .env 覆盖
+    # (2026-12-07 主人 141 分钟教程:GPU 转写 ~30× 实时,180 分钟全程在 worker 2h 内;
+    #  再长的视频写这里,如 14400=4 小时)
     # 首答提速:API 进程启动后后台线程预加载嵌入模型(消除第一问的冷启动等待)
     embed_warmup_on_startup: bool = True
     # 评测候选自动归档(C 路线「使用即积累」):真实导入完成后把原文件副本归档进

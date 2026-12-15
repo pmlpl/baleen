@@ -78,7 +78,6 @@ def env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     async def fake_video_enqueue(
         url: str,
         *,
-        mode: str,
         source_id: int,
         owner_id: int,
         sessdata: str = "",
@@ -86,7 +85,6 @@ def env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         video_calls.append(
             {
                 "url": url,
-                "mode": mode,
                 "source_id": source_id,
                 "owner_id": owner_id,
                 "sessdata": sessdata,

@@ -1,9 +1,16 @@
 # ADR 0007：B 站视频字幕导入（纯 HTTP 拉字幕，不引 yt-dlp/whisper）
 
-- 状态：**已采纳（2026-11-12 主人拍板：字幕优先 / 纯 HTTP / 无字幕报错）**
+- 状态：**已废弃（2026-12-07 主人拍板删除：CC/AI 字幕转出的笔记内容不可靠，
+  视频导入统一走 whisper/ASR 深度路，见 ADR 0009）**
 - 日期：2026-11-12
 - 提出者：ZCode（主人「视频导出成笔记」需求触发）
 - 关联：ADR 0002（G0 解析栈）、ADR 0006（视觉转写——同为「非文档格式 → 文字」路线）
+
+> ⚠️ 2026-12-07 废弃记录：`bilibili.py` 的字幕抓取全家（`fetch_bilibili` 等）已删除，
+> `POST /api/sources/url` 不再接受 `mode`（whisper/ASR 为唯一视频导入路）。
+> 本 ADR 保留作选型历史（当时「纯 HTTP 最轻」的判断没错，错在 B 站 CC/AI 字幕
+> 质量撑不起笔记内容），不物理删除。`extract_bvid`/`sanitize_filename` 两个 URL
+> 工具随 whisper 路保留在 `bilibili.py`。
 
 ---
 

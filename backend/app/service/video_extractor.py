@@ -1095,7 +1095,7 @@ def _extract_douyin_content(
     dv = fetch_douyin_video(
         url,
         output_dir=output_dir,
-        max_duration_s=5400,
+        max_duration_s=get_settings().asr_max_duration_s or 10800,
         progress_cb=progress_cb,
         cover_cb=cover_cb,
     )
@@ -1141,13 +1141,15 @@ def _extract_generic_content(
     resolved_url = info["webpage_url"]
 
     # 时长检查：转写 GPU ~30x 实时后，瓶颈在下载——
-    # 上限 90 分钟（worker timeout=7200（2 小时）够全程）。
-    MAX_WHISPER_DURATION = 5400  # 90 分钟
-    if duration > MAX_WHISPER_DURATION:
+    # 2026-12-07 上限 90→180 分钟（主人 141 分钟教程视频;180 分钟全程含下载+抽帧+整理
+    # 约 40 分钟,worker 2h 上限内）;.env 的 ASR_MAX_DURATION_S 可再放大。
+    max_duration_s = get_settings().asr_max_duration_s or 10800
+    if duration > max_duration_s:
         minutes = duration // 60
+        cap_min = max_duration_s // 60
         raise RuntimeError(
-            f"视频时长 {minutes} 分钟，超过 whisper 模式 90 分钟上限。"
-            "whisper 转写长视频需要较长时间，请选择较短的视频。"
+            f"视频时长 {minutes} 分钟，超过 whisper 模式 {cap_min} 分钟上限。"
+            "更长的视频请在 .env 放大 ASR_MAX_DURATION_S(秒)后重试。"
         )
 
     # ② 下载音频（总是执行——小文件、可靠）

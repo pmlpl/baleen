@@ -138,6 +138,8 @@ CREATE TABLE embeddings (
 - 主键 `(chunk_id, model)` → 天然支持同维度多模型并存（bge 与 embedding-3 都是 1024 维）
 - 用 `halfvec` 而非 `vector` → 存储和索引都省一半，精度损失可忽略
 
+> **历史示例注（2026-12-15）**：上例中 `model = 'bge-large-zh-v1.5'` 与「bge 和 embedding-3 都是 1024 维」是当时写法；2026-11-29 起生产 embedding 为 `Qwen3-Embedding-0.6B`（同为 1024 维，见 ADR 0012），表结构与 `(chunk_id, model)` 多模型共存设计不变。
+
 ### 2.6 `jobs` — 导入状态机
 
 ```sql
@@ -217,6 +219,7 @@ action ∈ { index, extract_spans, topic_dialog, drop }
 
 - **同维度换模型**（bge-large ↔ embedding-3，都是 1024）→ 直接共用这张表，靠 `model` 字段区分
 - **换维度的模型**（如 768 维）→ **不是改配置，是新建表**
+- 注（2026-12-15）：同维度换模型示例中的 bge 已退役，现行 1024 维模型为 `Qwen3-Embedding-0.6B`（见 ADR 0012）
 
 **约定**：一维度一张表，命名 `embeddings_<dim>`。换模型流程：
 

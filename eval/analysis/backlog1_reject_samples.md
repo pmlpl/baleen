@@ -86,7 +86,7 @@
 ## 六、怎么跑
 
 ```powershell
-cd C:\Users\MOM\Desktop\学习项目\智能笔记库\baleen\backend
+cd D:\Perjects\智能笔记库\baleen\backend
 uv run python ..\eval\scripts\find_reject_candidates.py
 ```
 

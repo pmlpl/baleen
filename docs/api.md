@@ -1,4 +1,4 @@
-# API 契约 v50
+# API 契约 v52
 
 > **版本号以文末「变更记录」的最新一条为准**（2026-11-07 校正：头部曾长期停留在 v3）。
 > 改任何字段都必须同时升这里和变更记录的版本号。
@@ -99,19 +99,16 @@ LLM 异常/输出不可解析 → 降级原文入库（不因整理失败丢内�
 
 > ⚠️ **需要非推理模型**。推理模型会把 `max_tokens` 全用在 reasoning 上、`content` 返回空，导致整理降级。
 
-### `POST /api/sources/url`（v20 新增，v23 whisper 改异步，v24 支持抖音）
+### `POST /api/sources/url`（v20 新增，v23 whisper 改异步，v24 支持抖音，v51 字幕路废弃，v52 长视频上限 180 分钟）
 
-B 站 / 抖音视频链接导入。两种模式：
-
-- `mode="subtitle"`（默认）：同步拉取 B 站 CC/AI 字幕，拼成 markdown，走常规管线。秒级返回。**仅 B 站**。
-- `mode="whisper"`（v23 改异步）：**立即返回 201**，worker 在后台下载音频 + whisper 转写 + 帧提取 → 写 markdown → 调 `run_import_async(source_id=...)` 入库。不阻塞 API。**支持 B 站和抖音**。
+B 站 / 抖音视频链接导入（whisper/ASR 深度转写路；B 站 CC 字幕快速路 v51/2026-12-07 废弃删除，见 ADR 0007）：
+**立即返回 201**，worker 在后台下载音频 + Qwen3-ASR 转写 + 帧提取 → 写 markdown → 调 `run_import_async(source_id=...)` 入库。不阻塞 API。**支持 B 站和抖音**。
 
 `application/json`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `url` | string | ✅ | B 站视频链接，如 `https://www.bilibili.com/video/BV1GJ411x7h7` |
-| `mode` | string | ❌ | `"subtitle"`（默认，秒级，同步） \| `"whisper"`（分钟级，异步，内容可靠） |
+| `url` | string | ✅ | B 站 / 抖音视频链接，如 `https://www.bilibili.com/video/BV1GJ411x7h7` |
 
 响应与 `POST /api/sources` 完全一致（`{ source_id, job_id, job_status, deduped }`）。
 轮询 `GET /api/sources/{source_id}` 拿全链路状态。whisper 模式通过 `video_stage`（阶段文案）+ `video_progress`（0-100 进度）+ `video_est_seconds`（转写阶段预计秒数，前端据此插值）三个字段驱动进度条；另有 `video_log`（v27 新增）——提取+整理全程的白盒日志数组，每条 `{ts, stage, pct}`（时间戳/阶段文本/百分比），前端渲染滚动日志区，让用户看到「排队→下载→语音转写→转写校正中→识别画面→解析完成→AI 整理」每一步走到哪了。**转写校正中**（v35 新增）：whisper 转写完成后、画面识别前，LLM 盲修疑似错听的专名/术语（spike 实测：零词典、只出修改清单、程序化应用留痕；输入 3 万字符封顶；LLM 失败自动降级用原转写不让导入失败），修正留痕写 `parse_meta.llm_transcript_fix`（`{n_proposed, n_applied, corrections[], n_missed, missed[]}`，失败/跳过记 `error`/`skipped`）。转写引擎 2026-11-30 换装 Qwen3-ASR-0.6B（faster-whisper turbo 退役；选型证据 eval/runs/asr_model_selection_2026-11-30/：归 CER 5.12% vs 6.98%）；语言保持 None 自动检测（英文视频不被强解码）抖音模式**免 cookie**：worker 用系统浏览器（Playwright，channel=msedge）打开视频页拦截详情接口获取元信息和播放地址，用户零配置。
@@ -121,12 +118,12 @@ B 站 / 抖音视频链接导入。两种模式：
 ⚠️ 存的是**本项目 media 的内容寻址 key**，不是抖音原始地址：抖音封面是签名链（实测 `x-expires` 两周后过期），存原样会变裂图。
 ⚠️ 封面在**下载视频之前**就拿到并立即写库（`cover_cb`），不是等整条提取链结束——否则 40 分钟的视频要让海报卡白等十几分钟。
 
-- `mode="whisper"` 时 API 立即返回 201，不阻塞；worker 后台提取（最多 2 小时，正常路径支持 ≤90 分钟视频；B 站风控走 Playwright 浏览器兜底时另限 ≤60 分钟）。
-- whisper 模式的 source.sha256 是占位值（`"video:{bvid}:whisper"`），真实 sha 存在 `parse_meta.content_sha256`；dedupe 基于 BVID。
-- 400 = URL 无法识别 BV 号 / 视频没有字幕（subtitle 模式）/ 没配 API Key / 视频超长（正常路径 >90 分钟，B 站浏览器兜底 >60 分钟）。
-- 502 = B 站接口请求失败（subtitle 模式）/ 视频提取失败（whisper 模式，worker 内部错误）。
-- 字幕来源：B 站 player/v2 接口，带该用户的 SESSDATA（扫码登录落库，见下方「B 站扫码登录」；历史 `.env` 的 `BILIBILI_SESSDATA` 仅作回退）才能拿到大部分视频的 CC/AI 字幕；未配置时部分视频会报「没有字幕」。
-- 同一视频重复导入 → BVID 去重（whisper 模式）或 sha256 去重（subtitle 模式）。
+- API 立即返回 201，不阻塞；worker 后台提取（最多 2 小时，正常路径支持 ≤180 分钟视频（v52 起 90→180，`.env` `ASR_MAX_DURATION_S` 可再放大；B 站风控走 Playwright 浏览器兜底时另限 ≤60 分钟）。
+- source.sha256 是占位值（B 站 `"video:{bvid}:whisper"`、抖音 `"video:douyin:{video_id}:whisper"`），真实 sha 存在 `parse_meta.content_sha256`；dedupe 基于 BVID / 抖音视频 ID。
+- 400 = URL 无法识别 BV 号（抖音链接只要被识别为抖音即接受）/ 没配 API Key；503 = 任务队列不可用（入队失败）。
+- 视频超长 / 视频提取失败不走同步 HTTP 错误码：异步任务失败由 worker 标 job `failed` 并把原因写进 `job.last_error` 与 `video_stage`（`GET /api/sources/{source_id}` 可读；超长文案带当前上限分钟数并指路 `.env` 的 `ASR_MAX_DURATION_S`）；v51 删字幕路后本端点不再返回 502。
+- SESSDATA（扫码登录落库，见下方「B 站扫码登录」；历史 `.env` 的 `BILIBILI_SESSDATA` 仅作回退）现只服务 whisper/ASR 路的 B 站访问（yt-dlp 首选路径 cookie 文件 + 被风控时 Playwright 浏览器兜底门票）；未遇风控的视频不受影响。
+- 同一视频重复导入 → BVID / 抖音视频 ID 去重。
 
 ### B 站扫码登录（v30 新增，半自动获取 SESSDATA）
 
@@ -143,7 +140,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 - **自动**（worker）：whisper 导入被 B 站风控拦截且未配置/已过期时，兜底触发扫码——`video_stage`/`video_log` 写「⏰ 请扫码登录 B 站（浏览器窗口已弹出，180 秒内扫码）」，扫码成功自动落库并原地重试兜底（导入无感继续）。扫码超时/取消 → job failed，报错文案给指引。
 - **手动**（视频笔记页）：VideoView「B 站登录（扫码）」按钮（已登录显示 uid+上次扫码日期，变「重新扫码」）——提前扫好 / 超时后重扫 / 独立测试口。
 
-⚠️ 红线：SESSDATA **只给 Playwright 浏览器上下文用**（HTTP 重放对 B 站风控无效——TLS 指纹打分，实测过）；既有消费者（兜底浏览器 / 字幕接口 player/v2 / yt-dlp 首选路径 cookie 文件）不变，变的只是值的来源（F12 手抄 → 浏览器扫码）。存储：迁移 0015 `app_settings` 加 `bilibili_sessdata` / `bilibili_sessdata_at` / `bilibili_uid` 三列，DB 优先、`.env` 回退（纯兼容）。
+⚠️ 红线：SESSDATA **只给 Playwright 浏览器上下文 / yt-dlp cookie 文件用**（HTTP 重放对 B 站风控无效——TLS 指纹打分，实测过）；既有消费者（风控兜底浏览器 / yt-dlp 首选路径 cookie 文件）不变，变的只是值的来源（F12 手抄 → 浏览器扫码）；原字幕接口 player/v2 已随字幕路在 2026-12-07 废弃删除（ADR 0007/v51）。存储：迁移 0015 `app_settings` 加 `bilibili_sessdata` / `bilibili_sessdata_at` / `bilibili_uid` 三列，DB 优先、`.env` 回退（纯兼容）。
 
 ### `GET /api/sources/{source_id}`
 
@@ -303,7 +300,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
   用户挪动标记行图片跟着挪、删掉标记行图片即删除——都是显式意图，不算丢数据。
   越界或手写错的编号退化为替代文字不报错
 - `404` = 没这条笔记；`422` = 两个都缺 / title 或 markdown 空白
-- 首次调用会加载嵌入模型（bge，冷启动数秒），之后热态毫秒级
+- 首次调用会加载嵌入模型（当前 `Qwen3-Embedding-0.6B`，冷启动数秒），之后热态毫秒级
 
 ### 笔记删除与纸篓（**v37 改版：软删除**）
 
@@ -423,7 +420,7 @@ SESSDATA。v30 起**不用手抄 cookie**：扫码登录后 Playwright 抓 SESSD
 2. `vector_rank` / `lexical_rank` 为 `null` 表示该路没召回到这个块。**两路都命中 = 最可信**。
 3. `hits` 为空数组是**正常结果**（库里没相关内容），不是错误。前端显示「没找到」而不是报错。
 4. **`took_ms` 是这次请求的墙钟，冷启动那一次会明显偏大。** 实测热值 `119–134ms`，
-   首次含 bge 模型加载是 `3061ms`；而**第一个检索请求的整体墙钟约 17.5s**
+   首次含嵌入模型加载是 `3061ms`（换装前 bge 口径实测）；而**第一个检索请求的整体墙钟约 17.5s**
    （torch / sentence-transformers 首次 import 不在计时窗口内）。
 
 > **⚠️ 已知取舍：检索没有相关性阈值。**
@@ -763,6 +760,8 @@ DB charter 优先于内置默认（`resolve_charter`：DB → DEFAULT_CHARTER；
 
 | 日期 | 版本 | 变更 |
 |---|---|---|---|
+| 2026-12-07 | v52 | **视频导入时长上限 90→180 分钟 + `ASR_MAX_DURATION_S` 可覆盖（主人 141 分钟教程被 90 分钟硬闸拦下）**：`video_extractor` 正常路径与抖音路径的时长上限从钉死的 5400s 改为 `settings.asr_max_duration_s or 10800`（默认 180 分钟；GPU 转写 ~30× 实时，180 分钟全程约 40 分钟在 worker 2h 内；B 站风控浏览器兜底 60 分钟**不动**——那是 Playwright 路径的独立保守档）。`.env` 新键 `ASR_MAX_DURATION_S`（秒，空=默认），要转 4h+ 直接写 `14400`。错误文案带新上限分钟数并指路 .env；超限不触发浏览器兜底的行为不变（钉测试假数据 7200→14400s） |
+| 2026-12-07 | v51 | **B 站 CC 字幕导入路废弃删除（主人拍板：CC/AI 字幕转出的笔记内容不可靠，直接不用；ADR 0007 标已废弃，保留作选型历史）**：①`POST /api/sources/url` 删 `mode` 字段（whisper/ASR 深度路成唯一视频导入路；旧客户端多发的 `mode` 被 Pydantic 忽略不炸）；②`bilibili.py` 字幕抓取全家（`fetch_bilibili` 等）删除，只留 `extract_bvid`/`sanitize_filename` 两个 whisper 路在用的 URL 工具；③worker `extract_and_import_video` 删字幕分支（`mode` kwarg 留作已弃用参数，值被忽略——防 Redis 在途旧任务重启后 TypeError，同 sessdata 先例）；④前端 VideoView 删「字幕快速/whisper 深度」radio，单入口直走 ASR。SESSDATA/扫码登录/B 站浏览器兜底全套**原样保留**（whisper 路风控门票，不是字幕路的）；测试删 33 条字幕用例（保留 `extract_bvid`/`sanitize_filename` 覆盖），基线 837→**804**（净 -33） |
 | 2026-11-30 | v50 | **项目导入改成 web 版目录浏览器（主人验收三连反馈：「为什么是输入名称和文件路径的？难道不是打开资源管理器选择文件夹吗？名称肯定就是文件夹名称了」）**：①浏览器安全模型拿不到文件夹选择对话框的绝对路径（`webkitdirectory` 只给相对路径），而项目问答必须拿真实路径让后端直接读磁盘——所以「选文件夹」由后端（就在本机）列目录，前端弹层做成**地址栏 + 目录列表逐层点选 + 「选定此文件夹」**；②**名称输入框删掉**：`POST /api/projects` 的 `name` 改可选，缺省 = 路径末段文件夹名；③新端点 `GET /api/projects/browse`（`?path=` 空 = 盘符根；`entries` 只列子目录名，`$` 开头/符号链接不列；不存在 422 中文）——⚠️ 任何登录用户可浏览本机目录名（只名不含内容），本机部署可接受，公网部署前必须收紧（deployment-checklist）；④弹层形态 = 盘符根列盘符 / 地址栏可粘贴路径回车直达 / 「↑」上一级 / 已导入项目列表仍可点选。+4 测（盘符根结构/只列子目录/路径不存在 422/name 自动推导），基线 833→**837**；UI 探针 10/10（盘符根出现/地址栏导航/进子目录/选定即选中 chip 且名称自动=文件夹名/取消/设置页无表单/收尾清干净） |
 | 2026-11-30 | v49 | **项目问答形态修正（主人验收两连反馈：新会话点不了「📁」+ 点了弹毛玻璃空壳黑遮罩）**：①根因=「导入项目」的入口放错位置（设置页）+ 弹层自带样式副本用了不存在的 `--paper` 变量（面板背景整条失效=透明空壳）+ 遮罩自调 32% 浓墨（偏黑）——弹层改用全局 `.slash-menu card` + `.picker-mask`（与笔记选择器/斜杠菜单同一套样式，零副本）；②**导入入口移进「📁」弹层**（名称+路径+「导入」按钮，导入成功即选中；设置页只留列表+删除=管理）——「添加项目」从设置页删除（同功能一个入口）；③**新会话（还没发过消息）也能选项目**：`POST /api/qa/chat`（含 stream）请求体新增 `project_id`（**只在 `session_id` 为空时生效**，新会话创建即选上，首问就带项目上下文；已有会话传了忽略——切换走 PATCH；别人的项目静默忽略）；④`GET /api/qa/sessions/{id}` 响应新增 `active_project_id`/`active_project_name`（打开会话回显「📁」chip）。+3 测（首问带 project_id 落上/已有会话忽略+别人的静默忽略/详情回显），基线 830→**833** |
 | 2026-11-30 | v48 | **项目目录问答（ADR 0011，主人拍板形态）**：主人用 baleen 学习项目时卡住——📎 附件只能传单个文件，且 40000 字符处被 map-reduce 压成要点报告（目录结构/文件边界/代码与文档的对应关系全丢，AI 只能在摘要上打转）。改造成 Claude Code 同款「给工具自己翻」：①新表 `projects`（只存名称+绝对路径，**不复制文件不入库**）+ `qa_sessions.active_project_id`（迁移 0024，FK `ondelete SET NULL`）；②新端点 `GET/POST/DELETE /api/projects` 与 `PATCH /api/qa/sessions/{id}/project`（§6b）；③问答 agent 多三个工具 `list_dir`/`read_file`/`grep_code`（`app/service/qa/project_tools.py`，路径沙箱拒绝 `..`/绝对路径/符号链接逃逸，排除 node_modules 等 19 个目录，二进制不进树，>256KB 强制分页，纯 Python 不引 ripgrep）；④**项目文件树只作为 agent 的一条独立 system 注入，绝不进 `llm_content`**——那份会被固化后每轮重放，一棵 15k token 的树在 20 轮会话里烧 20 次（`tests/api/test_projects.py` 钉死这条不变量）。未选项目 = 工具不注册、system 无项目段、行为与 v47 字节一致。+33 测（project_tools 22 + agent 门控 5 + projects API 6），基线 796→**829**；随后项目模式预算上浮批（8a62d45）+1 测到 **830**（即 v49 的起点） |

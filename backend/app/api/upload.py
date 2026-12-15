@@ -156,12 +156,9 @@ class UploadResponse(BaseModel):
 
 
 class UrlImportRequest(BaseModel):
-    """POST /api/sources/url 的请求体:B 站视频链接导入。"""
+    """POST /api/sources/url 的请求体:视频链接导入(whisper/ASR 深度转写路)。"""
 
     url: str
-    mode: str = (
-        "subtitle"  # "subtitle"（秒级，拉B站字幕） | "whisper"（分钟级，下载音频+whisper转写）
-    )
 
 
 async def _write_attachments(attachments: list[UploadFile], target_dir: Path) -> None:
@@ -389,18 +386,15 @@ async def import_from_url(
     session: SessionDep,
     owner_id: CurrentOwnerDep,
 ) -> UploadResponse:
-    """通过 B 站视频链接导入:两种模式可选。
+    """通过 B 站/抖音视频链接导入:whisper/ASR 深度转写(唯一视频导入路)。
 
-    - ``mode="subtitle"``：拉 B 站 CC/AI 字幕（秒级，同步，但不稳定）
-    - ``mode="whisper"``：异步——立即返回 201，worker 后台下载音频 + whisper 转写
-      + 帧提取（分钟级，可靠）
-    字幕模式产出 markdown 后走常规 sha256/暂存/blob/enqueue/dedupe；
-    whisper 模式创建 stub source + job（占位 sha），入队 ``extract_and_import_video``，
+    异步——立即返回 201,worker 后台下载音频 + Qwen3-ASR 转写 + 抽帧,
+    创建 stub source + job(占位 sha),入队 ``extract_and_import_video``,
     worker 提取完 markdown 后调 ``run_import_async(source_id=...)`` 入库。
+    (B 站 CC 字幕快速路 2026-12-07 废弃删除,见 ADR 0007。)
     """
-    from app.service.bilibili import BilibiliError, fetch_bilibili, sanitize_filename
-    from app.service.imports.pipeline import DEDUPE_PREFIX, _store_blob
-    from app.service.llm.resolve import resolve_bilibili_sessdata, resolve_llm_config
+    from app.service.imports.pipeline import DEDUPE_PREFIX
+    from app.service.llm.resolve import resolve_llm_config
 
     # 预检 API Key(没配 key 不允许导入，防止未整理内容污染知识库)
     _base, api_key, _model = await resolve_llm_config(session, owner_id)
@@ -410,157 +404,70 @@ async def import_from_url(
             detail="这个账号还没配置 API Key,请先到设置页配置后再导入",
         )
 
-    sessdata = await resolve_bilibili_sessdata(session, owner_id)
-
-    # 平台检测（B站 vs 抖音）
+    # 平台检测(B站 vs 抖音)
     from app.service.bilibili import extract_bvid
     from app.service.douyin import detect_douyin, extract_douyin_id
 
     is_douyin = detect_douyin(body.url)
 
-    # 根据 mode 选择内容提取方式
-    if body.mode == "whisper":
-        # whisper 模式：异步——创建 stub source + job，入队后台提取，立即返回。
-        if is_douyin:
-            video_id = extract_douyin_id(body.url) or "unknown"
-            placeholder_sha = f"video:douyin:{video_id}:whisper"
-            filename = f"douyin_{video_id}.md"
-        else:
-            bvid = extract_bvid(body.url)
-            if not bvid:
-                raise HTTPException(
-                    status_code=400,
-                    detail="无法识别视频链接，请确认是 B 站(BV号/b23.tv)或抖音(v.douyin.com)链接",
-                )
-            placeholder_sha = f"video:{bvid}:whisper"
-            filename = f"{bvid}.md"
-        # B站 SESSDATA 不随任务快照——worker 任务入口从 app_settings 现读
-        # （扫码落库后热生效，含兜底扫码后的原地重试）
-
-        repos = Repos(session, owner_id=owner_id)
-        source, source_created = await repos.sources.create_or_get_by_sha256(
-            sha256=placeholder_sha,
-            filename=filename,
-            ext=".md",
-            size_bytes=0,
-            storage_path="",
-            mime="text/markdown",
-            parse_status="pending",
-        )
-        # 设置视频元信息 + 进度（前端轮询读 video_stage/video_progress 画进度条）
-        meta = {
-            "video_url": body.url,
-            "video_mode": "whisper",
-            "video_stage": "排队中",
-            "video_progress": 2,
-            "video_log": [{"ts": int(time.time()), "stage": "排队中", "pct": 2}],
-        }
-        await repos.sources.update_parse_meta(source.id, meta)
-        job, job_created = await repos.jobs.create_or_get(
-            dedupe_key=DEDUPE_PREFIX + placeholder_sha,
-            payload={"url": body.url, "mode": "whisper", "source_id": source.id},
-            kind="import",
-        )
-        # 删笔记重导同一视频:source 是新建的,旧 done job 行是孤儿 → 重置重跑(2026-11-19)
-        await _reset_stale_done_job(repos, job, source_created=source_created, source_id=source.id)
-        await session.commit()
-
-        # 只有真完成过(done)才算去重;failed/queued 的重试返回 deduped=False 让前端继续轮询
-        deduped = not job_created and job.status == "done"
-        if job.status in ("done", "running"):
-            pass  # 已完成或在途，不重复入队
-        else:
-            if job.status == "failed":
-                # 重试:重置为 queued 并清掉旧错误,否则前端轮询会立刻读到旧的 failed
-                await repos.jobs.update_status(job.id, "queued", last_error=None)
-                await session.commit()
-            try:
-                await enqueue_video_extract(
-                    body.url,
-                    mode="whisper",
-                    source_id=source.id,
-                    owner_id=owner_id,
-                )
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"任务队列不可用,请稍后重试:{type(exc).__name__}",
-                ) from exc
-
-        response.status_code = 201 if job_created else 200
-        return UploadResponse(
-            source_id=source.id,
-            job_id=job.id,
-            job_status=job.status,
-            deduped=deduped,
-        )
-
-    # 字幕模式（同步快速路径：秒级拉 B 站字幕 → 写 markdown → 入库）
+    # whisper 模式:异步——创建 stub source + job,入队后台提取,立即返回。
     if is_douyin:
-        raise HTTPException(
-            status_code=400,
-            detail="抖音不支持字幕模式，请使用 whisper 模式",
-        )
-    try:
-        result = await asyncio.to_thread(fetch_bilibili, body.url, sessdata=sessdata)
-    except BilibiliError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="B 站接口请求失败,请稍后重试",
-        ) from exc
-    markdown_content = result.markdown
-    video_title = result.info.title
-
-    # 写 markdown 到暂存区(与 upload 同款:每次一个 uuid 目录)
-    filename = sanitize_filename(video_title) + ".md"
-    unique = uuid.uuid4().hex
-    staging_dir = STAGING_ROOT / unique
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    staging = staging_dir / filename
-    try:
-        await asyncio.to_thread(staging.write_text, markdown_content, encoding="utf-8")
-    except OSError as exc:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail="暂存文件写入失败") from exc
-
-    # 原实现整读两遍(算 sha 一遍、存 blob 一遍);读一次进线程,两个消费方共用同一份字节
-    data = await asyncio.to_thread(staging.read_bytes)
-    sha = hashlib.sha256(data).hexdigest()
-    blob = await asyncio.to_thread(_store_blob, data, sha)
+        video_id = extract_douyin_id(body.url) or "unknown"
+        placeholder_sha = f"video:douyin:{video_id}:whisper"
+        filename = f"douyin_{video_id}.md"
+    else:
+        bvid = extract_bvid(body.url)
+        if not bvid:
+            raise HTTPException(
+                status_code=400,
+                detail="无法识别视频链接，请确认是 B 站(BV号/b23.tv)或抖音(v.douyin.com)链接",
+            )
+        placeholder_sha = f"video:{bvid}:whisper"
+        filename = f"{bvid}.md"
+    # B站 SESSDATA 不随任务快照——worker 任务入口从 app_settings 现读
+    # （扫码落库后热生效，含兜底扫码后的原地重试）
 
     repos = Repos(session, owner_id=owner_id)
     source, source_created = await repos.sources.create_or_get_by_sha256(
-        sha256=sha,
+        sha256=placeholder_sha,
         filename=filename,
         ext=".md",
-        size_bytes=staging.stat().st_size,
-        storage_path=str(blob),
+        size_bytes=0,
+        storage_path="",
         mime="text/markdown",
         parse_status="pending",
     )
+    # 设置视频元信息 + 进度（前端轮询读 video_stage/video_progress 画进度条）
+    meta = {
+        "video_url": body.url,
+        "video_mode": "whisper",
+        "video_stage": "排队中",
+        "video_progress": 2,
+        "video_log": [{"ts": int(time.time()), "stage": "排队中", "pct": 2}],
+    }
+    await repos.sources.update_parse_meta(source.id, meta)
     job, job_created = await repos.jobs.create_or_get(
-        dedupe_key=DEDUPE_PREFIX + sha,
-        payload={"filename": filename, "via": "url"},
+        dedupe_key=DEDUPE_PREFIX + placeholder_sha,
+        payload={"url": body.url, "source_id": source.id},
+        kind="import",
     )
-    # 删笔记重导同一字幕:source 是新建的,旧 done job 行是孤儿 → 重置重跑(2026-11-19)
+    # 删笔记重导同一视频:source 是新建的,旧 done job 行是孤儿 → 重置重跑(2026-11-19)
     await _reset_stale_done_job(repos, job, source_created=source_created, source_id=source.id)
     await session.commit()
 
-    # 只有真完成过(done)才算去重;failed/queued 的重试要返回 deduped=False 让前端继续轮询
+    # 只有真完成过(done)才算去重;failed/queued 的重试返回 deduped=False 让前端继续轮询
     deduped = not job_created and job.status == "done"
     if job.status in ("done", "running"):
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        pass  # 已完成或在途，不重复入队
     else:
         if job.status == "failed":
             # 重试:重置为 queued 并清掉旧错误,否则前端轮询会立刻读到旧的 failed
             await repos.jobs.update_status(job.id, "queued", last_error=None)
             await session.commit()
         try:
-            await enqueue_import(
-                str(staging),
-                dedupe_key=DEDUPE_PREFIX + sha,
+            await enqueue_video_extract(
+                body.url,
+                source_id=source.id,
                 owner_id=owner_id,
             )
         except Exception as exc:

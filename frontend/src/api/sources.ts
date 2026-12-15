@@ -233,14 +233,12 @@ export async function createSource(
 }
 
 /**
- * POST /api/sources/url —— B 站视频链接导入(JSON body)。
- * mode: "subtitle"（秒级，拉B站字幕） | "whisper"（分钟级，下载音频+whisper转写）
+ * POST /api/sources/url —— 视频链接导入(JSON body),whisper/ASR 深度转写路
+ * (唯一视频导入路;B 站 CC 字幕快速路 2026-12-07 废弃删除,ADR 0007)。
+ * 立即返回,worker 后台下载音频 + Qwen3-ASR 转写 + 抽帧。
  */
-export async function createSourceFromUrl(
-  url: string,
-  mode: 'subtitle' | 'whisper' = 'subtitle',
-): Promise<UploadResponse> {
-  return toUploadResponse(await http.post<unknown>('/sources/url', { url, mode }))
+export async function createSourceFromUrl(url: string): Promise<UploadResponse> {
+  return toUploadResponse(await http.post<unknown>('/sources/url', { url }))
 }
 
 /** GET /api/sources/{id} —— 前端轮询这一个接口就能拿到全链路状态 */

@@ -13,7 +13,7 @@
 
 ## 契约与决策
 
-- [API 契约 v50](docs/api.md) — 前后端接口（版本以「变更记录」为准）
+- [API 契约 v52](docs/api.md) — 前后端接口（版本以「变更记录」为准）
 - ADR（技术决策，答辩素材）：
   - [0001 架构基线](docs/adr/0001-architecture-baseline.md)
   - [0002 解析栈](docs/adr/0002-parsing-stack.md)
@@ -21,11 +21,12 @@
   - [0004 文本切分](docs/adr/0004-text-splitting.md)
   - [0005 导入摘要](docs/adr/0005-import-summary-and-artifacts.md)
   - [0006 图片视觉](docs/adr/0006-image-vision.md)
-  - [0007 B 站字幕导入](docs/adr/0007-bilibili-subtitle-import.md)
+  - [0007 B 站字幕导入（已废弃 2026-12-07，字幕质量不可靠，视频统一走 0009）](docs/adr/0007-bilibili-subtitle-import.md)
   - [0008 G2 变编辑](docs/adr/0008-g2-judge-to-editor.md)
   - [0009 视频异步提取](docs/adr/0009-async-video-extraction.md)
   - [0010 问答链 agent 自主权边界](docs/adr/0010-qa-agent-harness.md)
   - [0011 项目目录问答](docs/adr/0011-project-directory-tools.md)
+  - [0012 嵌入与转写模型换装](docs/adr/0012-embedding-asr-model-switch.md)
 - [笔记格式规范](docs/note-format.md) — 完整笔记契约（格式层+内容层），人/AI 写笔记前必读；charter 由问卷生成存 DB，不再独立成文件
 - [部署前的必检清单](docs/deployment-checklist.md) — 一旦要部署到任何非本机环境，B1/B2/B4/B6 等 descope 项全部自动重启，逐项过完才许上线
 
@@ -37,7 +38,7 @@
 
 ## 交付历史
 
-- 后端归档：[foundation](backend/delivery/2026-10-foundation.md) · [gates-retrieval](backend/delivery/2026-10-gates-retrieval.md) · [qa-and-eval](backend/delivery/2026-10-qa-and-eval.md) · [2026-11](backend/delivery/2026-11.md)
+- 后端归档：[foundation](backend/delivery/2026-10-foundation.md) · [gates-retrieval](backend/delivery/2026-10-gates-retrieval.md) · [qa-and-eval](backend/delivery/2026-10-qa-and-eval.md) · [2026-11](backend/delivery/2026-11.md) · [2026-12](backend/delivery/2026-12.md)
 - [评测线交付](eval/DELIVERY.md) · [前端线交付](frontend/DELIVERY.md)
 
 ## 评测（自己跑的说明书：[eval/README](eval/README.md)——一条规则 + 6 步 + 该看到的数字）

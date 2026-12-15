@@ -17,7 +17,7 @@
 | **去重（dedupe）** | 同 `(owner_id, sha256)` 的导入直接复用旧结果；视频删后重导走三分类判据（有 active=真去重 / 只剩 archived=重跑 / 全无=复用旧结论） |
 | **parse_status** | source 的解析状态机：pending → ok / error / g2_skipped 等（CHECK 约束是真源） |
 | **video_log** | 视频导入的白盒进度日志：`parse_meta.video_log = [{ts, stage, pct}]` 数组，前端全程可见；**worker 阶段往 parse_meta 写新键一律 `video_` 前缀**（G0 落盘自动保留，前缀外例外键见 `pipeline._VIDEO_KEEP_EXTRA`） |
-| **SESSDATA** | B 站登录态 cookie：只在被 412 风控时当 Playwright 浏览器兜底的门票（HTTP 重放无效，TLS 指纹打分） |
+| **SESSDATA** | B 站登录态 cookie（扫码登录落库 `app_settings`，`.env` 回退）：whisper/ASR 视频导入的 B 站访问门票——yt-dlp 路径写 cookie 文件 + 被风控时 Playwright 浏览器兜底过挑战（HTTP 重放无效，TLS 指纹打分）；CC 字幕接口已随字幕路 2026-12-07 废弃（ADR 0007/v51） |
 | **纸篓 / archived** | 删除=软删（`status='archived'`+`archived_at`，检索不再命中）；纸篓 30 天 arq cron 自动彻底删；`purge` 只认 archived（防绕过软删毁 active） |
 
 ## 检索与问答
@@ -44,7 +44,7 @@
 |---|---|
 | **画像页** | 章程页扩成的个人页（api.md v41+）：左栏五项事实可原地编辑，右栏八块真实统计（互斥三分口径）+ 主题打标写 `notes.tags`；「我答过的问题」清单带真实 total → `api.md` 画像节 |
 | **笔记封面** | `notes.cover_key`（迁移 0023，封面批 2026-11-29）：AI 生成的竖版封面图 media key（国风水墨 1024x1536，主人拍板画风），笔记创建后管线钩子自动生成（三条创建路全收口于唯一创建点，挂 _finish 后 best-effort 失败绝不影响导入；sha 去重不重触发）；LLM 出「画什么」降级=标题本身；存量回填 scripts/backfill_covers.py（幂等可续跑）；null=未生成，书架降级 CSS 假封面 |
-| **基线** | 全量 pytest 通过数（当前 **837 passed +1 xfailed**）：唯一真源是 STATUS 里 `基线 **N passed**` 加粗声明；动了测试必须同步升它、STATUS「测试基线」代码块和 CI 的 grep 行（三处，2026-11-30 已入 doc_lint 闸）——只增不降 |
+| **基线** | 全量 pytest 通过数（当前 **804 passed +1 xfailed**）：唯一真源是 STATUS 里 `基线 **N passed**` 加粗声明；动了测试必须同步升它、STATUS「测试基线」代码块和 CI 的 grep 行（三处，2026-11-30 已入 doc_lint 闸）——只增不降（**随功能整条删除的批次例外**，如 2026-12-07 字幕路废弃批由 837 降至 804，交付块须写明删了什么） |
 | **doc_lint** | `scripts/doc_lint.py`：文档一致性护栏，**15 项检查**（契约版本/测试基线/端点数量/日志覆盖/交付块覆盖/速览新鲜度/文档链接/台账统计/清理残留/视图行数 + **防漂移五闸**：文档引用存活・围栏一致性・对码台账・改动耦合・数字副本），pre-commit 拦 ERROR；⚠️ 它只对账**可机械判定**的一致性，判不了「文档描述了一句根本不存在的话」——那类靠 §9.5 对码台账 + 交付前 AI 逐条核对 |
 | **交付块** | 每批工作的正式记录（产物表/怎么验的/已知限制），归 `backend/delivery/<月>.md` / `frontend/DELIVERY.md`，格式见 HANDOFF §4——没写交付块的交付不算交付 |
 | **ADR** | 架构决策记录 `docs/adr/00XX-*.md`：为什么这么定 + 不这么定的理由，答辩素材 |

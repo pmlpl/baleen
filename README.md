@@ -74,7 +74,7 @@ accept / partial / reject  ── reject 可申诉，partial 只抽有价值部�
 | 向量 | 本地 `Qwen3-Embedding-0.6B`（1024 维，多语言，GPU 加速） |
 | 前端 | Vue 3 + TypeScript / Vite / Pinia（渲染：手写 markdown + KaTeX + mermaid + markmap + demo 沙箱） |
 | LLM | OpenAI 兼容协议（DeepSeek 等），每用户独立配置 |
-| 视频 | Qwen3-ASR-0.6B + ForcedAligner（.venv-asr 子进程，GPU）+ PySceneDetect + Playwright（抖音免 cookie / B 站兜底） |
+| 视频 | Qwen3-ASR-0.6B + ForcedAligner（独立 venv 子进程桥，venv 必须放纯英文路径，如 `D:\venvs\baleen-asr`，GPU）+ PySceneDetect + Playwright（抖音免 cookie / B 站兜底） |
 | 基础设施 | Docker Compose（PostgreSQL + Redis） |
 
 ## 📁 目录
@@ -123,9 +123,14 @@ pnpm dev                          # http://localhost:5173
 >
 > **视频导入的前置**（换机器要重备）：①仓库根外 `models/` 放三个模型目录（Qwen3-Embedding-0.6B /
 > Qwen3-ASR-0.6B / Qwen3-ForcedAligner-0.6B，路径可由 .env 的 `EMBEDDING_MODEL_PATH`/`ASR_*` 覆盖）；
-> ②转写走独立 venv（qwen-asr 钉死 transformers 4.57.6，不能进主 venv）：
-> `cd backend && uv venv .venv-asr --python <python3.13> && uv pip install --python .venv-asr/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr`。
-> 缺了它们：文档导入不受影响，视频导入会在转写阶段报错并给出上面的创建命令。
+> ②转写走独立 venv（qwen-asr 钉死 transformers 4.57.6，不能进主 venv）：**推荐直接跑 `setup.ps1`**——
+> 它会自动建好 `D:\venvs\baleen-asr`（纯英文路径；venv 放中文目录会让 qwen-asr 依赖的 nagisa/dynet
+> C++ 层 import 即崩）并安装 `torch==2.14.1+cu126` + `qwen-asr`，再把 `ASR_PYTHON` 写进 `.env`。
+> 手动等价命令（`--extra-index-url` 保留 PyPI 主索引，别用 `--index-url`）：
+> `uv venv D:\venvs\baleen-asr --python 3.13`
+> `uv pip install --python D:\venvs\baleen-asr\Scripts\python.exe --extra-index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr`
+> 然后 `.env` 写 `ASR_PYTHON=D:\venvs\baleen-asr\Scripts\python.exe`。
+> 缺了它们：文档导入不受影响，视频导入会在转写阶段报错并给出上面的创建指引。
 
 ## 📜 文档索引
 

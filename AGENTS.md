@@ -15,7 +15,7 @@
 
 一句话定位：**一个能自己判断该不该收、收了之后还能被追问出处的本地知识库。**
 
-- 交付背景：本科毕业设计（软件过程技术方向）
+- 交付背景：本科毕业设计（软件系统设计开发方向）
 - 场景：**多用户（本地）**。用户名+密码+JWT，数据按 `owner_id` 隔离；不做计费/第三方登录
 - 核心价值不在"存笔记"，在**准入判定**和**带出处的检索**
 
@@ -69,7 +69,7 @@
 | 数据库 | **PostgreSQL 17 + pgvector** | 业务 + 向量 + 全文 + JSONB 全在一个事务里 |
 | 中文全文 | `pg_trgm` / `pg_bigm`（先 trgm） | 不用 zhparser（Windows 编译麻烦） |
 | 对象存储 | 本地内容寻址目录 | `storage/{sha256[:2]}/{sha256}`，**blob 不许进数据库** |
-| Embedding | **本地 `BAAI/bge-large-zh-v1.5`** | 见 §5 决策 4，路径在 §6 |
+| Embedding | **本地 `Qwen3-Embedding-0.6B`** | 2026-11-29 换装（原 bge-large-zh-v1.5 退役，见 ADR 0012）；1024 维；query 走 `embed_query()` 指令感知；见 §5 决策 4，路径在 §6 / `.env` 的 `EMBEDDING_MODEL_PATH` |
 | 解析 | **pymupdf**(pdf) / **python-docx**(docx) / **markdown-it-py**(md) / **python-pptx**(pptx) / **`.txt` 纯文本直通** | 已定，见 `docs/adr/0002-parsing-stack.md`。`.txt` 编码探测 UTF-8→GB18030→`errors=replace`+warning。**`.doc` 不支持**——G0 明确报「请转成 .docx」；**扫描件与纯图片 → `no_text_expected`**（本来没文本层，该走 OCR，不是格式错误）；`.xlsx` 暂不支持 |
 | 流式 | **SSE** | 不用 WebSocket |
 
@@ -95,7 +95,7 @@ Docker 29.8.0 + Compose v5.5.1（`psql` 客户端未装，一律走容器）
 
 1. **PostgreSQL 单库**承载业务 + 向量 + 全文；**不引入独立向量库**
 2. **笔记真源 = block JSON**（TipTap 兼容），markdown 只是渲染
-3. **Embedding 用本地 `bge-large-zh-v1.5`** —— 硬后果见下方警告
+3. **Embedding 用本地 `Qwen3-Embedding-0.6B`**（2026-11-29 由 bge-large-zh-v1.5 换装，见 ADR 0012）—— 硬后果见下方警告
 4. **导入是确定性状态机**，不是 agent loop（必须可重放、可断点续跑）
 5. **审核拆三道闸**：G0 解析 / G1 价值 / G2 归属 —— 便宜的先跑、早退
 6. **G2 判「有没有可复用知识」**，不判「属于哪个学科」
@@ -108,13 +108,15 @@ Docker 29.8.0 + Compose v5.5.1（`psql` 客户端未装，一律走容器）
 
 ### ⚠️ 决策 4 的硬后果（最容易踩的坑）
 
-`bge-large-zh-v1.5` 的 `max_seq_length = 512`，vocab 21128 → **约 1 汉字 ≈ 1 token**。
+当前模型 **`Qwen3-Embedding-0.6B`**（1024 维；2026-11-29 从 `bge-large-zh-v1.5` 换装，见 ADR 0012）：
 
-- **切块上限：250–400 汉字**。超过会被**静默截断**，召回掉点且极难排查。
+- **切块上限：250–400 汉字、`HARD_TOKEN_LIMIT = 480`**：沿用 bge 时期按 512 上限推导、并经消融校准的纪律（ADR 0004），换装后未改；token 数用当前模型 tokenizer 实算（`count_tokens`）。Qwen3 的上下文窗口本项目未固化实测数字，文档不写死。
 - **小块检索 + 父块喂给 LLM**（small-to-big）是**必须**，不是可选优化。
-- **非对称检索**：query 要加前缀 `为这个句子生成表示以用于检索相关文章：`，passage 不加。
-  → 必须封成 `embed_query()` / `embed_passage()` 两个函数，**不许合成一个**。
+- **非对称检索**：必须封成 `embed_query()` / `embed_passage()` 两个函数，**不许合成一个**。query 侧指令感知——模型 `prompts` 有 `query`（Qwen3 系）就走 `prompt_name="query"`，否则退回字符串前缀 `为这个句子生成表示以用于检索相关文章：`；passage 侧永远裸文本。
 - 模型自带 `Normalize` 模块，输出**已 L2 归一化** → 直接用内积，别再归一化一遍。
+- device 自动降级（`cuda if torch.cuda.is_available() else cpu`）——答辩机器可能没有 GPU。
+
+> 沿革：换装前为 `bge-large-zh-v1.5`（`max_seq_length = 512`，vocab 21128 → **约 1 汉字 ≈ 1 token**，超 512 会被**静默截断**；query 加上述字符串前缀）。2026-11-29 三模型实测后换装 Qwen3-Embedding-0.6B，旧权重已删除，详见 `docs/adr/0012-embedding-asr-model-switch.md` 与 `eval/runs/embed_model_switch_2026-11-29.md`。
 
 ---
 
@@ -132,18 +134,17 @@ Docker 29.8.0 + Compose v5.5.1（`psql` 客户端未装，一律走容器）
 | psql | ❌ 未安装 → 用 `docker compose exec db psql` |
 | 系统 | Windows；shell 以 PowerShell 为主，路径用反斜杠 |
 
-**bge 模型本地路径**（已从 `asklaw` 搬到本项目工作区，**自包含**）
+**嵌入模型本地路径**（2026-11-29 起为 `Qwen3-Embedding-0.6B`，**自包含**）
 
 ```
 <本地路径，由 .env 的 EMBEDDING_MODEL_PATH 指定>
 ```
 
-> 1.21 GB / 11 个文件，由 `asklaw` 的 HF 缓存快照**展开符号链接**后复制而来。
-> 之所以搬：`asklaw` 项目随时可能被删或移动，项目不该依赖它。
+> 2026-11-29 三模型实测后由 `bge-large-zh-v1.5` 换装为 `Qwen3-Embedding-0.6B`（1024 维，约 1.19 GB；见 ADR 0012 与 `eval/runs/embed_model_switch_2026-11-29.md`）。`EMBEDDING_MODEL` 标签（落库到 `embeddings.model` 列）随 `EMBEDDING_MODEL_PATH` 目录名派生；换模型 = 改 `.env` 路径 + 用 `backend/scripts/backfill_embed.py` 回填，旧向量行按 model 过滤不参与检索。query 侧走 `embed_query()` 指令感知（模型自带 `query` prompt 用 `prompt_name`，否则退回字符串前缀）；passage 侧裸文本。
 >
-> ⚠️ **`models/` 在工作区根，不在 `baleen/` 仓库内** —— 1.2 GB 权重永不进 git。
-> 实测：`SentenceTransformer(该路径, device="cuda")` **1.5s 加载**，输出 `(N, 1024)`、L2 模长 `1.0000`、
-> `max_seq_length=512`（确认了 512 token 上限，切块必须 ≤400 字）。
+> ⚠️ **`models/` 在工作区根，不在 `baleen/` 仓库内** —— 权重永不进 git。
+>
+> 沿革：换装前为 bge-large-zh-v1.5（1.21 GB / 11 个文件，由 `asklaw` 的 HF 缓存快照展开符号链接后复制而来；实测 `max_seq_length=512`、输出 1024 维、1.5s 加载）；旧权重已按主人拍板删除。
 >
 > **路径写进 `.env` 的 `EMBEDDING_MODEL_PATH`，代码里不许硬编码。**
 
@@ -303,12 +304,12 @@ rewrite 之后加格式校验」的环节，实际代码里从未实现。这类
 | 活文档 | 上次对码日期 | 备注 |
 |---|---|---|
 | `docs/note-format.md` | 2026-11-30 | **遗留已清**：§7「rewrite 后加格式校验」确认从未实现 → 改成现状表+不做二次校验的取舍说明；附录 §2 编号/H1H4H5 改标「主链路=organizer.renumber_headings_in_blocks / outline 仅回填脚本 / 主链路不判」；§3 已补 mindmap/html/img 与图片 src 三形态 |
-| `docs/api.md` | 2026-12-02 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在。每批改端点必更；11-30 修时长上限措辞（90 分钟正常路径 / 60 分钟风控兜底）与 v48 基线段 829→830 衔接；12-02 收尾对码：41 端点逐条比对路由 + SSE 事件链/设置生图三件套/browse 行为抽查全一致（config.py 注释 bge→Qwen3 属措辞修正，不影响契约） |
-| `docs/glossary.md` | 2026-12-02 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致。历史：对码曾抓出 organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项），已修；11-30 修基线词条 775→837；12-02 收尾对码：15 项检查/837 基线/五闸描述由数字副本闸机核一致 |
-| `AGENTS.md` | 2026-11-29 | |
-| `STATUS.md` | 2026-11-30 | 每批必更；本轮对码修「测试基线」代码块 796→837（加粗声明早已 837，代码块漏同步） |
-| `NAVIGATION.md` | 2026-12-02 | 对码修正：自证测试数 25→31→**38**（口径 pytest --collect-only，12-02 收尾对码复跑 38 passed 确认） |
-| `README.md` | 2026-11-30 | 对码修正：输出格式补 ```mindmap（原按库名写 markmap 易误解围栏名）与 ```img 生图 |
+| `docs/api.md` | 2026-12-15 | 对码核实：对 pipeline/organizer 的引用仅在变更记录区（历史事实不回改）；v27 的 video_log 三个埋点拆分后仍在。每批改端点必更；11-30 修时长上限措辞（90 分钟正常路径 / 60 分钟风控兜底）与 v48 基线段 829→830 衔接；12-02 收尾对码：41 端点逐条比对路由 + SSE 事件链/设置生图三件套/browse 行为抽查全一致（config.py 注释 bge→Qwen3 属措辞修正，不影响契约）；**12-07 v51 字幕路废弃**：`/sources/url` 删 `mode` 字段（whisper/ASR 成唯一视频导入路）+ 400/502/SESSDATA 段改写 + 契约 v50→v51；**12-07 v52 长视频上限**：正常导入轨 90→180 分钟（`ASR_MAX_DURATION_S` 可覆盖，主人 141 分钟教程）+ 400 段/≤90 分钟段改 180，契约 v51→v52；**12-15 收口对码**：修正 SESSDATA 段残留「字幕接口 player/v2」消费者（v51 已删）、400/502 段改为实际 HTTP 400/503 且超长/提取失败由 worker 写 `job.last_error`/`video_stage` 经 `GET /sources/{id}` 呈现、占位 sha 补抖音格式、303/423 行 bge 措辞→当前 Qwen3-Embedding-0.6B / 历史测量口径注 |
+| `docs/glossary.md` | 2026-12-15 | 对码核实：`_VIDEO_KEEP_EXTRA` 仍为 pipeline 模块级；g1/组织者/charter 三条与代码一致。历史：对码曾抓出 organizer 声称读 charter（实测 0 引用）、doc_lint 声称 6 项检查（实际 14 项），已修；11-30 修基线词条 775→837；12-02 收尾对码：15 项检查/837 基线/五闸描述由数字副本闸机核一致；**12-07 基线词条 837→804**（v51 字幕路废弃批，「只增不降」补功能删除例外注）；**12-15 收口对码**：SESSDATA 词条补 yt-dlp cookie + 风控 Playwright 兜底、去掉「只在 412 时」过窄断言并标注 CC 字幕接口已废弃；doc_lint 15 项检查/五闸、基线 804 与数字副本闸一致 |
+| `AGENTS.md` | 2026-12-15 | 对码：§4 Embedding 行、§5 决策 3 与硬后果/§6 模型路径段由已退役 `bge-large-zh-v1.5` 改为现行 `Qwen3-Embedding-0.6B`（2026-11-29 换装，1024 维，query 走 `embed_query` 指令感知，路径由 `.env` 的 `EMBEDDING_MODEL_PATH` 指定；未证实数字不补写），历史 bge 规则降为沿革注；补 ADR 0012 引用 |
+| `STATUS.md` | 2026-12-15 | 每批必更；本轮对码修「测试基线」代码块 796→837（加粗声明早已 837，代码块漏同步）；**12-07 v51 批**：基线声明/代码块/ci.yml 三处 837→804 同步 + 字幕导入模块行改已废弃；**12-15 收口批**：最后更新更 2026-12-15 + 速览摘要补本批，基线 804 不变 |
+| `NAVIGATION.md` | 2026-12-15 | 对码修正：自证测试数 25→31→**38**（口径 pytest --collect-only，12-02 收尾对码复跑 38 passed 确认）；**12-07 v51 批**：ADR 0007 条目标「已废弃 2026-12-07」；**12-15 收口对码**：API 契约条目 v50→v52、ADR 列表补 0012、交付归档补 2026-12；doc_lint 15 项检查/自证 38 条复核一致 |
+| `README.md` | 2026-12-15 | 对码修正：输出格式补 ```mindmap（原按库名写 markmap 易误解围栏名）与 ```img 生图；**12-15**：视频导入前置改为与 `setup.ps1` 实际行为一致（推荐跑 setup.ps1；独立 ASR venv 放纯英文路径如 `D:\venvs\baleen-asr`、安装用 `--extra-index-url`、把 `ASR_PYTHON` 写入 `.env`），技术栈表同步校准 |
 | `docs/deployment-checklist.md` | 2026-12-02 | 未公网部署，平时不对码；11-30 修四处行号漂移（B4 config.py:61→69、B2 library.py:447→449、S2 upload.py:63→62、S3 video_extractor.py:682→777）；12-02 收尾对码逐处打开复核仍准 |
 | `HANDOFF.md` | 2026-11-29 | 线间交接台，随用随更 |
 
@@ -369,3 +370,5 @@ chore: 升级 uv 到 0.13
 | 2026-11-27 | §7 新增「测试」命令块 + §7.1「空库同口径必须跑」：CI 首次实跑红了 36 个测试，根因**全是对开发库残留数据的隐式依赖**（35 个靠 owner 1 已有的真 api_key 过上传/视频导入的 key 前置闸、1 个靠 identity 序列已被真实数据推进过、1 个靠开发库那 86 条自答记录），空库上全暴露；夹具改为自带数据（假 key + 自造消息，事务内回滚），并补 `setval` 修正手插 id=1 的序列。理由：本地开发库有真数据 → 本地永远绿，只有空库能复现 CI；这类缺陷不会自己消失。同时 §7 原本**没有** pytest 命令（ci.yml 注释声称「与 AGENTS §7 同口径」是假的），一并补齐 |
 | 2026-11-27 | §7 补 `uv run alembic check` 命令 + `alembic revision --autogenerate` 的裸 SQL 索引警告：审计发现两处**模型↔迁移漂移**（`jobs_dedupe_uq` 模型停在 0008 之前的老定义、迁移 0019 裸 SQL 建的 `notes_archived_at_idx` 没在模型里声明），autogenerate 下一条迁移会把它们**静默改回去**——前者会重新引入 0008 修掉的多用户互相去重。修完把「模型改了必须跑 alembic check」写进常用命令，并让 CI 装上同一道闸（本地与 CI 同口径）。理由：`upgrade head` 只证明迁移能执行，证明不了 schema 与模型一致；这道闸是该类缺陷唯一的机械守卫 |
 | 2026-11-27 | §7 补「lint」命令块（ruff check + format，与 CI 第五道门同口径）:ruff 存量清完（144 错全修 + 63 文件重排 + F821 隐性雷——summarizer.py 用 LLMClient 没 import，靠 `from __future__ import annotations` 惰性化才没炸）后装闸防复发；pre-commit 同步挂 ruff。organizer.py 的 E501 单文件豁免登记在 backend/pyproject.toml（prompt 三引号内 4 行中文超宽，折行=改喂 LLM 的字节，prompt 变更不进 lint 批）。字符串字节等价用 AST 探针证明（backend/tmp/probe_ruff_strings.py，HEAD vs 工作树非 docstring 字符串常量多重集全等）|
+| 2026-12-15 | §1 交付背景方向词更正：「软件过程技术方向」→「软件系统设计开发方向」（主人明示研究方向已定为「软件系统设计开发」，原检索类/旧方向表述作废；仅改方向称谓，不动定位与架构约定） |
+| 2026-12-15 | 文档硬漂移修复（Phase 0 基线收口）：§4 Embedding 行、§5 决策 3 与硬后果、§6 模型路径段由已退役 `bge-large-zh-v1.5` 改为现行本地 `Qwen3-Embedding-0.6B`（2026-11-29 换装，1024 维，query 走 `embed_query` 指令感知，路径由 `.env` 的 `EMBEDDING_MODEL_PATH` 指定；未证实的 Qwen3 窗口数字不写入）；§9.5 台账本行与 README/api/glossary/STATUS/NAVIGATION 行日期更新为 2026-12-15。理由：代码已完成嵌入/转写换装而约定仍写旧模型，照 §5/§6 执行会去配已删除的 bge 权重 |

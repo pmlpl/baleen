@@ -7,7 +7,7 @@
 所有脚本都在 `baleen\backend` 目录下用 `uv run` 跑（PowerShell）：
 
 ```powershell
-cd C:\Users\MOM\Desktop\学习项目\智能笔记库\baleen\backend
+cd D:\Perjects\智能笔记库\baleen\backend
 uv run python ..\eval\scripts\<脚本名>
 ```
 

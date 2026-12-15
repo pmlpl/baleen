@@ -1,5 +1,7 @@
 # heading 前缀 A/B 实验（ADR 0004 §5）
 
+> **历史测量口径（2026-12-15 注）**：当时 embedding 为 bge-large-zh-v1.5；2026-11-29 已换 Qwen3-Embedding-0.6B（见 ADR 0012），本文数字为历史测量记录，引用请以最新报告为准。
+
 - **执行者**：ZCode（主人批准，线 N-追加）
 - **日期**：2026-10-29
 - **脚本**：`eval/scripts/prefix_ablation.py`（纯内存，只读库，**不碰 `chunk/`**）

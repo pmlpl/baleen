@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
- * 视频笔记：粘贴 B 站 / 抖音链接 → 看视频 → 选模式 → 导入成笔记。
+ * 视频笔记：粘贴 B 站 / 抖音链接 → 看视频 → 导入成笔记。
  *
  * - B 站嵌入式播放器（iframe）让用户可以边看视频边等导入
  * - 抖音无嵌入式播放器，显示「在抖音中打开」外链
- * - 两种模式：字幕快速（秒级，仅 B 站） / whisper 深度（分钟级，下载音频+whisper转写）
+ * - 唯一导入路：whisper/ASR 深度转写（分钟级，下载音频 + Qwen3-ASR 转写 + 抽帧）；
+ *   B 站 CC 字幕快速路 2026-12-07 废弃删除（ADR 0007，字幕质量不可靠）
  * - 导入进度面板复用 LibraryView 的模式
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { describeApiError } from '../api/http'
@@ -23,7 +24,6 @@ const DOUYIN_RE = /v\.douyin\.com|www\.douyin\.com|iesdouyin\.com/
 const URL_RE = /https?:\/\/[^\s，。；！？、"'"（）【】<>《》]+/
 
 const urlInput = ref('')
-const mode = ref<'subtitle' | 'whisper'>('whisper')
 const importing = ref(false)
 
 /** 输入框里的真 URL（分享文本 → 提取第一个链接；纯 URL 原样返回） */
@@ -88,11 +88,6 @@ const douyinTitle = computed<string>(() => {
   const last = imports.value[imports.value.length - 1]
   if (last === undefined) return ''
   return last.videoTitle
-})
-
-/** 抖音只支持 whisper 模式，检测到抖音 URL 时自动切换 */
-watch(isDouyin, (douyin) => {
-  if (douyin) mode.value = 'whisper'
 })
 
 // ---- B 站登录（扫码半自动获取 SESSDATA，导入被风控时的兜底门票）----
@@ -189,7 +184,7 @@ function computeProgress(detail: SourceDetail): number {
     whisperStart = null
     return detail.video_progress
   }
-  // 无视频进度字段（字幕模式/管线阶段）：粗映射
+  // 无视频进度字段（管线阶段,video_progress 尚未写入）：粗映射
   if (detail.job.status === 'running') return detail.parse_status === 'ok' ? 88 : 80
   return 5
 }
@@ -294,7 +289,7 @@ async function importVideo(): Promise<void> {
   // reactive 包裹：轮询里 item.stage/progress 的变更才能触发界面重渲染
   // （裸对象塞进 ref 数组后改原始引用会绕过响应式——进度条假死的根因）
   const item = reactive<ImportItem>({
-    stage: mode.value === 'whisper' ? '提交中…' : '拉取字幕中',
+    stage: '提交中…',
     status: 'pending',
     progress: 2,
     noteId: null,
@@ -305,8 +300,8 @@ async function importVideo(): Promise<void> {
   imports.value.push(item)
 
   try {
-    // API 调用（whisper 模式立即返回，worker 后台提取）
-    const upload = await createSourceFromUrl(url, mode.value)
+    // API 调用(立即返回,worker 后台提取:下载音频 + Qwen3-ASR 转写 + 抽帧)
+    const upload = await createSourceFromUrl(url)
 
     if (upload.deduped) {
       item.stage = '↩️ 之前导入过,直接复用已有记录'
@@ -386,26 +381,6 @@ onMounted(async () => {
       </div>
 
       <div class="tray-row2">
-        <div class="mode-switch" role="radiogroup" aria-label="导入模式">
-          <span
-            class="mode-thumb"
-            :class="{ 'mode-thumb--right': mode === 'subtitle' }"
-            aria-hidden="true"
-          />
-          <label class="mode-seg" :class="{ 'mode-seg--on': mode === 'whisper' }">
-            <input v-model="mode" type="radio" value="whisper" name="video-mode" />
-            whisper 深度
-          </label>
-          <label
-            class="mode-seg"
-            :class="{ 'mode-seg--on': mode === 'subtitle', 'mode-seg--off': isDouyin }"
-            :title="isDouyin ? '抖音没有 CC 字幕,只能 whisper 深度' : undefined"
-          >
-            <input v-model="mode" type="radio" value="subtitle" :disabled="isDouyin" name="video-mode" />
-            字幕快速
-          </label>
-        </div>
-
         <!-- B 站登录:SESSDATA 是被风控时浏览器兜底的门票;平时不用登录,收成一行小字 -->
         <p class="tray-bili muted">
         <template v-if="biliStatus?.logged_in">
@@ -563,64 +538,6 @@ onMounted(async () => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-}
-
-/* 模式切换:胶囊分段控件,墨色滑块点击滑动(radio 隐身只管语义)。
-   两段 grid 等宽,滑块 width=50%-3px 恰好对齐任意一段 */
-.mode-switch {
-  position: relative;
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: 1fr 1fr;
-  padding: 3px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--bg-soft);
-}
-
-.mode-thumb {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
-  border-radius: 999px;
-  background: var(--ink);
-  box-shadow: 0 1px 3px rgba(45, 40, 32, 0.25);
-  transition: transform 0.18s ease;
-}
-
-.mode-thumb--right {
-  transform: translateX(100%);
-}
-
-.mode-seg {
-  position: relative;
-  z-index: 1;
-  padding: 6px 18px;
-  border-radius: 999px;
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 550;
-  text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.mode-seg input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.mode-seg--on {
-  color: var(--panel);
-}
-
-.mode-seg--off {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 /* B 站登录:一行小字 + 文字链按钮,平时不打扰 */

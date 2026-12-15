@@ -51,9 +51,12 @@ def _resolve_python() -> str:
         return str(default)
     raise RuntimeError(
         "找不到转写 venv(backend/.venv-asr/Scripts/python.exe 不存在)。"
-        "创建方式:cd backend && uv venv .venv-asr --python <python3.13> && "
-        "uv pip install --python .venv-asr/Scripts/python.exe "
-        "--index-url https://download.pytorch.org/whl/cu126 'torch==2.14.1+cu126' qwen-asr"
+        "创建方式——注意 venv 必须放纯英文路径(qwen-asr 依赖 nagisa/dynet C++ 层"
+        "打不开非 ASCII 路径,放中文目录里 import 即崩): "
+        "uv venv <英文路径>\\venvs\\baleen-asr --python 3.13 && "
+        "uv pip install --python <英文路径>\\venvs\\baleen-asr\\Scripts\\python.exe "
+        "--extra-index-url https://download.pytorch.org/whl/cu126 'torch==2.14.1+cu126' qwen-asr, "
+        "并在 .env 设 ASR_PYTHON=<那个 python.exe 的绝对路径>(setup.ps1 会自动做)"
     )
 
 

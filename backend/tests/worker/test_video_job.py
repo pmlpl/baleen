@@ -319,49 +319,6 @@ def test_extract_video_failure_marks_job_failed(db_scope, tmp_path: Path, monkey
     asyncio.run(db_scope(scenario))
 
 
-# ---------- subtitle 模式（worker 也支持）----------
-
-
-def test_extract_video_subtitle_mode(tmp_path: Path, monkeypatch) -> None:
-    """subtitle 模式：worker 调 fetch_bilibili 而非 extract_video_content。"""
-    import app.service.bilibili as bili
-    import app.service.imports as imports_pkg
-
-    monkeypatch.setattr(worker_module, "STAGING_ROOT", tmp_path)
-    monkeypatch.setattr(worker_module, "session_factory", _stub_factory)
-
-    fake_result = bili.BilibiliResult(
-        info=bili.BilibiliVideoInfo(
-            bvid="BV1test",
-            aid=1,
-            cid=2,
-            title="测试",
-            description="",
-            owner_name="UP",
-            duration=60,
-            chapters=[],
-        ),
-        markdown="# 测试\n\n字幕内容",
-    )
-    monkeypatch.setattr(bili, "fetch_bilibili", lambda url, *, sessdata="": fake_result)
-
-    async def fake_run(path: str, **kwargs: Any) -> ImportResult:
-        return ImportResult(source_id=1, parse_status="ok")
-
-    monkeypatch.setattr(imports_pkg, "run_import_async", fake_run)
-
-    result = asyncio.run(
-        extract_and_import_video(
-            {},
-            "https://www.bilibili.com/video/BV1test/",
-            owner_id=1,
-            source_id=1,
-            mode="subtitle",
-        )
-    )
-    assert result["source_id"] == 1
-
-
 # ---------- cookie 字符串解析 ----------
 
 
@@ -482,7 +439,10 @@ def test_extract_video_content_bilibili_fallback_on_412(tmp_path: Path, monkeypa
 def test_extract_video_content_bilibili_no_fallback_for_duration(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """时长超限是确定性错误 → 不触发浏览器兜底。"""
+    """时长超限是确定性错误 → 不触发浏览器兜底。
+
+    假数据 duration 须大于默认上限 10800（180 分钟，.env ASR_MAX_DURATION_S 可再放大）。
+    """
     import app.service.video_extractor as ve
 
     monkeypatch.setattr(
@@ -490,7 +450,7 @@ def test_extract_video_content_bilibili_no_fallback_for_duration(
         "_fetch_video_info",
         lambda url, **kw: {
             "title": "长视频",
-            "duration": 7200,
+            "duration": 14400,
             "uploader": "",
             "description": "",
             "webpage_url": url,

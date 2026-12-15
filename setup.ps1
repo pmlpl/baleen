@@ -1,7 +1,9 @@
 ﻿# baleen 一键配置(换电脑/新机器用)。setup.bat 双击入口,实现在这里。
 #
 # 做什么: 检查前置(uv/node/pnpm/docker)→ 建 .env → uv sync(主venv,Python由uv管理)
-#         → 建 .venv-asr(qwen-asr+torch cu126)→ pnpm install → docker compose up -d
+#         → 建 ASR venv(qwen-asr+torch cu126, 放纯英文路径 <盘符>:\venvs\baleen-asr,
+#           写 .env 的 ASR_PYTHON; 中文目录下的 venv 会被 C++ 层读崩)
+#         → pnpm install → docker compose up -d
 #         → alembic upgrade head(带 PG 就绪重试;失败透出真实报错并指路)。
 # 不自动做(需人工,脚本会提示): 装 Node/pnpm/Docker、放 models/(4.8GB)、.env 的 LLM key、
 #         注册首个账号、设置页配 LLM key。
@@ -81,14 +83,35 @@ if ($missing.Count -gt 0) {
         Say "uv sync (主 venv; Python 由 uv 自动管理)…"
         if (-not $Dry) { uv sync }
 
-        $asrPy = Join-Path $backend '.venv-asr\Scripts\python.exe'
+        # ASR venv 必须放纯英文路径: qwen-asr 依赖 nagisa(内嵌 dynet C++),
+        # 规范化/打开非 ASCII 路径会挂(venv 放中文目录里 import 即失败)。
+        # 统一放 <盘符>:\venvs\baleen-asr, 再用 .env 的 ASR_PYTHON 指过去。
+        $asrVenv = Join-Path ((Split-Path $backend -Qualifier) + '\venvs\baleen-asr')
+        $asrPy = Join-Path $asrVenv 'Scripts\python.exe'
+        $asrOk = $false
         if (Test-Path $asrPy) {
-            Say ".venv-asr 已存在,跳过。"
+            & $asrPy -c "import qwen_asr" *> $null
+            $asrOk = ($LASTEXITCODE -eq 0)
+        }
+        if ($asrOk) {
+            Say "ASR venv 已就绪 ($asrVenv),跳过。"
         } else {
-            Say "建 .venv-asr (qwen-asr + torch cu126, 下载约 2.5GB, 需几分钟)…"
+            Say "建 ASR venv @ $asrVenv (qwen-asr + torch cu126, 下载约 2.5GB, 需几分钟)…"
             if (-not $Dry) {
-                uv venv .venv-asr --python 3.13
-                uv pip install --python .venv-asr/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr
+                if (-not (Test-Path $asrPy)) {
+                    uv venv $asrVenv --python 3.13
+                    # --extra-index-url(不是 --index-url): 保留 PyPI 主索引, torch cu126 轮子从 pytorch 索引补
+                    uv pip install --python "$asrVenv/Scripts/python.exe" --extra-index-url https://download.pytorch.org/whl/cu126 "torch==2.14.1+cu126" qwen-asr
+                }
+                if (-not (Test-Path $envPath)) {
+                    Say "  .env 不存在 → 从 .env.example 复制"
+                    Copy-Item (Join-Path $root '.env.example') $envPath -Force
+                }
+                $envLines = @(Get-Content $envPath)
+                $envLines = @($envLines | Where-Object { $_ -notmatch '^ASR_PYTHON=' })
+                $envLines += "ASR_PYTHON=$asrPy"
+                [System.IO.File]::WriteAllLines($envPath, $envLines, [System.Text.UTF8Encoding]::new($false))
+                Say "  .env 已写入 ASR_PYTHON=$asrPy"
             }
         }
     } finally { Pop-Location }

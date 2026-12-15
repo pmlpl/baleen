@@ -344,14 +344,15 @@ async def extract_and_import_video(
     *,
     owner_id: int,
     source_id: int,
-    mode: str = "whisper",
     sessdata: str = "",
+    mode: str = "",
 ) -> dict:
     """arq 任务：异步视频提取 → 写 markdown → 跑 pipeline。
 
     替代 upload.py 中的同步 ``extract_video_content`` 调用。
     API 立即返回 201，worker 在后台完成：
-    1. 下载音频 → whisper 转写（或字幕模式拉字幕）
+    1. 下载音频 → Qwen3-ASR 转写 + 抽帧（唯一视频导入路；B 站 CC 字幕快速路
+       2026-12-07 废弃删除，见 ADR 0007）
     2. 写 markdown 到暂存区
     3. 调 ``run_import_async(source_id=...)`` — pipeline 用预创建的 source+job
 
@@ -362,6 +363,8 @@ async def extract_and_import_video(
     ``sessdata`` 参数已废弃（2026-11-19）：仅为兼容 Redis 里带旧 kwarg 的在途任务保留，
     实际值在任务入口从 app_settings 现读（resolve_bilibili_sessdata）——扫码落库后
     下一条任务（含扫码后的原地重试）立即用上新值，无需重启。
+    ``mode`` 参数已废弃（2026-12-07，字幕路删除）：同 sessdata，仅为兼容
+    Redis 里带旧 kwarg 的在途任务保留，取值被忽略（永远走 whisper 深度路）。
     """
     import uuid
 
@@ -415,68 +418,58 @@ async def extract_and_import_video(
         else None
     )
 
-    # ---- Phase 1: 提取（下载音频 → whisper / 拉字幕）----
+    # ---- Phase 1: 提取（下载音频 → Qwen3-ASR 转写 + 抽帧）----
     # 抖音走 video_extractor 内部的 Playwright 免 cookie 路径（2026-11-14）。
     # progress_cb 把阶段/百分比回写 parse_meta，前端画进度条（whisper 阶段前端按 est 插值）。
     loop = asyncio.get_running_loop()
     progress_cb = _make_progress_cb(source_id, owner_id, loop)
     try:
-        if mode == "whisper":
-            from app.service.video_extractor import extract_video_content
+        from app.service.video_extractor import extract_video_content
 
-            await _update_video_stage(source_id, "获取视频中…", owner_id, progress=8)
-            vc = await asyncio.to_thread(
-                extract_video_content,
-                url,
-                sessdata=sessdata,
-                client=client,
-                progress_cb=progress_cb,
-                bilibili_login_cb=_make_bilibili_login_cb(source_id, owner_id, loop),
-                cover_cb=_make_cover_cb(source_id, owner_id, loop),
+        await _update_video_stage(source_id, "获取视频中…", owner_id, progress=8)
+        vc = await asyncio.to_thread(
+            extract_video_content,
+            url,
+            sessdata=sessdata,
+            client=client,
+            progress_cb=progress_cb,
+            bilibili_login_cb=_make_bilibili_login_cb(source_id, owner_id, loop),
+            cover_cb=_make_cover_cb(source_id, owner_id, loop),
+        )
+        markdown_content = vc.markdown
+        video_title = vc.title
+        # 转写 LLM 自校正留痕（2026-11-22 治本批）：写进 parse_meta.llm_transcript_fix
+        # （pipeline video_keep 白名单已放行该键，G0 落盘不丢）
+        if getattr(vc, "transcript_fix", None):
+            await _merge_parse_meta_fields(
+                source_id, owner_id, {"llm_transcript_fix": vc.transcript_fix}
             )
-            markdown_content = vc.markdown
-            video_title = vc.title
-            # 转写 LLM 自校正留痕（2026-11-22 治本批）：写进 parse_meta.llm_transcript_fix
-            # （pipeline video_keep 白名单已放行该键，G0 落盘不丢）
-            if getattr(vc, "transcript_fix", None):
-                await _merge_parse_meta_fields(
-                    source_id, owner_id, {"llm_transcript_fix": vc.transcript_fix}
+        # 封面 media key（2026-11-26）：抖音不支持网页内嵌播放，前端拿它渲染海报卡
+        # 代替「纯黑占位框」。存的是 media 内容寻址 key（不是抖音 URL——两周过期）。
+        # 键名带 video_ 前缀 → pipeline 的 video_keep_meta 自动放行，G0 落盘不丢。
+        if getattr(vc, "cover_key", None):
+            await _merge_parse_meta_fields(source_id, owner_id, {"video_cover_key": vc.cover_key})
+        if not vc.frame_images:
+            # 6014 教训:帧全军覆没不能静默——候选>0 全被筛除/提取失败/场景数为 0,
+            # 都写进白盒日志(video_log 持久化在 parse_meta,导入完成后仍可见)。
+            # 2026-11-28 起区分去向(11876 教训:视觉网关挂=30 帧全异常,旧文案
+            # 「筛除或失败」无从定性;筛除=画面没料属正常,失败=网络问题该重导)
+            stats = getattr(vc, "frame_stats", None)
+            if stats and stats.failed:
+                detail = f"提取失败 {stats.failed} 张(视觉模型调用异常,多为网络问题)"
+                if stats.dropped:
+                    detail += f",另有 {stats.dropped} 张被判定无关"
+                if stats.timed_out:
+                    detail += f",{stats.timed_out} 张超时未处理"
+                warn = f"⚠️ 画面帧未进入笔记:候选 {vc.frame_candidates} 张,{detail}"
+            elif stats and stats.dropped:
+                warn = (
+                    f"⚠️ 画面帧未进入笔记:候选 {vc.frame_candidates} 张"
+                    "全部被判定与知识无关(画面没承载知识点,属正常筛除)"
                 )
-            # 封面 media key（2026-11-26）：抖音不支持网页内嵌播放，前端拿它渲染海报卡
-            # 代替「纯黑占位框」。存的是 media 内容寻址 key（不是抖音 URL——两周过期）。
-            # 键名带 video_ 前缀 → pipeline 的 video_keep_meta 自动放行，G0 落盘不丢。
-            if getattr(vc, "cover_key", None):
-                await _merge_parse_meta_fields(
-                    source_id, owner_id, {"video_cover_key": vc.cover_key}
-                )
-            if not vc.frame_images:
-                # 6014 教训:帧全军覆没不能静默——候选>0 全被筛除/提取失败/场景数为 0,
-                # 都写进白盒日志(video_log 持久化在 parse_meta,导入完成后仍可见)。
-                # 2026-11-28 起区分去向(11876 教训:视觉网关挂=30 帧全异常,旧文案
-                # 「筛除或失败」无从定性;筛除=画面没料属正常,失败=网络问题该重导)
-                stats = getattr(vc, "frame_stats", None)
-                if stats and stats.failed:
-                    detail = f"提取失败 {stats.failed} 张(视觉模型调用异常,多为网络问题)"
-                    if stats.dropped:
-                        detail += f",另有 {stats.dropped} 张被判定无关"
-                    if stats.timed_out:
-                        detail += f",{stats.timed_out} 张超时未处理"
-                    warn = f"⚠️ 画面帧未进入笔记:候选 {vc.frame_candidates} 张,{detail}"
-                elif stats and stats.dropped:
-                    warn = (
-                        f"⚠️ 画面帧未进入笔记:候选 {vc.frame_candidates} 张"
-                        "全部被判定与知识无关(画面没承载知识点,属正常筛除)"
-                    )
-                else:
-                    warn = f"⚠️ 画面帧未进入笔记(候选 {vc.frame_candidates} 张,全部被筛除或提取失败)"
-                await _update_video_stage(source_id, warn, owner_id)
-        else:
-            from app.service.bilibili import fetch_bilibili, sanitize_filename
-
-            await _update_video_stage(source_id, "拉取字幕中…", owner_id)
-            result = await asyncio.to_thread(fetch_bilibili, url, sessdata=sessdata)
-            markdown_content = result.markdown
-            video_title = result.info.title
+            else:
+                warn = f"⚠️ 画面帧未进入笔记(候选 {vc.frame_candidates} 张,全部被筛除或提取失败)"
+            await _update_video_stage(source_id, warn, owner_id)
     except Exception as exc:
         # 把 yt-dlp 的原始报错翻译成人话（前端直接显示 last_error）
         msg = str(exc)
@@ -515,7 +508,7 @@ async def extract_and_import_video(
 
     # 视频关键帧清单 sidecar：pipeline G0/ organizer 靠它把 baleen-image:N 还原成
     # image 块（含 media_key）并多模态喂图。写在 md 同目录 → worker 清理暂存时一并删。
-    frame_images = getattr(vc, "frame_images", None) if mode == "whisper" else None
+    frame_images = getattr(vc, "frame_images", None)
     if frame_images:
         import json
 
@@ -552,12 +545,11 @@ async def extract_and_import_video(
 async def enqueue_video_extract(
     url: str,
     *,
-    mode: str,
     source_id: int,
     owner_id: int,
     sessdata: str = "",
 ) -> str | None:
-    """入队视频提取任务。
+    """入队视频提取任务（whisper/ASR 深度路，2026-12-07 起唯一视频导入路）。
 
     超时 2 小时在 WorkerSettings.func(timeout=7200) 定义（enqueue_job 没有 _timeout 参数）。
     ``_job_id`` 用 source_id 保证幂等（同一 source 不会重复入队）。
@@ -574,7 +566,6 @@ async def enqueue_video_extract(
         job = await pool.enqueue_job(
             "extract_and_import_video",
             url,
-            mode=mode,
             source_id=source_id,
             owner_id=owner_id,
             sessdata=sessdata,
