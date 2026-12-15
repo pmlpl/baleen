@@ -3,6 +3,7 @@
 
     cd backend
     uv run python ..\\eval\\scripts\\retrieval_eval.py [--json] [--report PATH] [--include-negative]
+    uv run python ..\\eval\\scripts\\retrieval_eval.py --queries ..\\eval\\queries\\queries_candidates_2026-12-15.csv --candidate --report ...
 
 与 ``ablation.py`` 的分工:
 
@@ -12,10 +13,14 @@
 
 口径:
 
-- 题集 = ``eval/queries/queries.csv`` 的正例(默认 18 条;``--include-negative`` 才附负例行);
+- 题集 = 默认 ``eval/queries/queries.csv`` 的正例(18 条;``--include-negative`` 才附负例行);
+  可用 ``--queries`` 指定其它题集(如候选集);
+- ``--candidate``:按候选题集报告口径生成(顶部标注「候选题集·待人工复核·非正式成绩」,
+  增加覆盖篇数、按主题分项、未命中清单);不改变检索链路与指标公式;
 - 检索深度 ``top_k=10``(生产 API 默认 5,但 R@10/MRR@10 需要 10;链路与参数不变);
-- 命中 = 父块笔记标题 ∈ 期望标题 **且** heading_path 命中期望(相等或实际为更深子节,
-  与 ablation 共用 ``_retrieval_common.path_hit``,2026-12-15 起不允许祖先根块反向前缀);
+- 命中 = (父块笔记标题, heading_path) 命中任一期望配对(多答案按路径面包屑根配对标题;
+  路径相等或实际为更深子节,与 ablation 共用 ``_retrieval_common``,2026-12-15 起不允许
+  祖先根块反向前缀,2026-12-15 起支持 ``||`` 多答案备选);
 - 指标 = R@5 / R@10 / MRR@10 / top1 命中率 + 逐条名次与单条检索耗时(毫秒);
 - 结果只打印/写 Markdown,不写数据库。
 
@@ -111,6 +116,48 @@ async def corpus_stats(owner_id: int) -> dict:
     return dict(row) if row else {}
 
 
+async def note_topics(owner_id: int) -> dict[str, list[str]]:
+    """只读取 active 笔记标题 → 标签列表(候选报告按主题分项用)。"""
+    import asyncpg
+
+    dsn = get_settings().database_url.replace("+asyncpg", "")
+    conn = await asyncpg.connect(dsn)
+    try:
+        rows = await conn.fetch(
+            "select title, tags from notes "
+            "where owner_id = $1 and status = 'active' order by id",
+            owner_id,
+        )
+    finally:
+        await conn.close()
+    return {row["title"]: list(row["tags"] or []) for row in rows}
+
+
+async def coverage_stats(queries: list[dict], owner_id: int) -> dict:
+    """候选集覆盖:active 笔记标题被 queries 的 expected_note_title 并集覆盖多少篇。"""
+    import asyncpg
+
+    dsn = get_settings().database_url.replace("+asyncpg", "")
+    conn = await asyncpg.connect(dsn)
+    try:
+        rows = await conn.fetch(
+            "select title from notes where owner_id = $1 and status = 'active'",
+            owner_id,
+        )
+    finally:
+        await conn.close()
+    active = {row["title"] for row in rows}
+    covered: set[str] = set()
+    for q in queries:
+        if not q["is_negative"]:
+            covered.update(q["titles"])
+    return {
+        "active": len(active),
+        "covered": len(active & covered),
+        "uncovered": sorted(active - covered),
+    }
+
+
 def git_info() -> dict:
     def _run(*args: str) -> str:
         try:
@@ -153,7 +200,13 @@ def _latency_summary(rows: list[dict]) -> dict:
     }
 
 
-async def evaluate(queries: list[dict], *, owner_id: int, top_k: int) -> dict:
+async def evaluate(
+    queries: list[dict],
+    *,
+    owner_id: int,
+    top_k: int,
+    topics: dict[str, list[str]] | None = None,
+) -> dict:
     positives = [q for q in queries if not q["is_negative"]]
     negatives = [q for q in queries if q["is_negative"]]
     print(f"正例 {len(positives)} 条 / 负例 {len(negatives)} 条;检索深度 top_k={top_k}")
@@ -172,12 +225,17 @@ async def evaluate(queries: list[dict], *, owner_id: int, top_k: int) -> dict:
         rank = first_hit_rank(ranked, q["titles"], q["paths"])
         top1 = result.hits[0] if result.hits else None
         hit = result.hits[rank - 1] if rank else None
+        primary_title = q["titles"][0] if q["titles"] else ""
+        tags = (topics or {}).get(primary_title) or []
         rows.append(
             {
                 "qid": q["qid"],
                 "kind": q["kind"],
                 "difficulty": q["difficulty"],
+                "topic": tags[0] if tags else "(无标签)",
                 "query": q["query"],
+                "expected_titles": " || ".join(q["titles"]),
+                "expected_paths": " || ".join(q["paths"]),
                 "rank": rank,
                 "elapsed_ms": round(elapsed, 1),
                 "top1_note": top1.note_title if top1 else "",
@@ -236,6 +294,27 @@ async def evaluate(queries: list[dict], *, owner_id: int, top_k: int) -> dict:
     }
 
 
+def _md_escape(value: object) -> str:
+    return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _top1_label(note: str, path: str) -> str:
+    if not note:
+        return path or "—"
+    if not path or path.startswith(note):
+        return path or note
+    return f"{note} > {path}"
+
+
+def _expected_label(titles: str, paths: str) -> str:
+    """未命中清单里展示期望:路径已含笔记标题根时不再重复拼标题。"""
+    title = (titles or "").split(" || ")[0].strip()
+    path = (paths or "").split(" || ")[0].strip()
+    if title and path and not path.startswith(title):
+        return f"{title} > {path}"
+    return path or title
+
+
 def build_report(
     *,
     queries_path: Path,
@@ -244,6 +323,8 @@ def build_report(
     corpus: dict,
     git: dict,
     result: dict,
+    candidate: bool = False,
+    coverage: dict | None = None,
 ) -> str:
     overall = result["overall"]
     latency = result["latency"]
@@ -251,33 +332,90 @@ def build_report(
         shown_queries = queries_path.resolve().relative_to(REPO_DIR).as_posix()
     except ValueError:
         shown_queries = queries_path.as_posix()
-    lines = [
-        "# 生产混合检索评测(retrieval_eval)",
-        "",
-        f"> 生成:{date.today().isoformat()} · 脚本 `eval/scripts/retrieval_eval.py` · "
-        f"逐条只读检索,不写库",
-        f"> 题集:`{shown_queries}` · 正例 {overall.get('n', 0)} 条 · "
-        f"检索深度 top_k={top_k}(报告 R@5/R@10/MRR@10)",
-        "> 链路:生产 `retrieve()`(pg_trgm 词法 + pgvector 向量 + RRF k=60 + small-to-big),"
-        "与 `POST /api/search` 同一条",
-        "",
-        "## 环境",
-        "",
-        "| 项 | 值 |",
-        "|---|---|",
-        f"| git | `{git['head']}`({'工作树有未提交改动' if git['dirty_files'] else '工作树干净'}"
-        f"，{git['dirty_files']} 项) |",
-        f"| 嵌入模型 | `{EMBEDDING_MODEL}`(查询侧 `embed_query` 指令感知) |",
-        f"| 语料 | active {corpus.get('notes_active', '?')} 篇 / archived "
-        f"{corpus.get('notes_archived', '?')} 篇 / 父块 {corpus.get('parents', '?')} / "
-        f"子块 {corpus.get('children', '?')} / 当前模型向量 {corpus.get('embeddings', '?')} 条 |",
-        f"| owner_id | {owner_id} |",
-        "",
-        "## 汇总",
-        "",
-        "| 指标 | 值 | 分子/分母 |",
-        "|---|---|---|",
-    ]
+    if candidate:
+        lines = [
+            "# 生产混合检索评测(retrieval_eval)· 候选题集基线",
+            "",
+            "> ⚠️ **候选题集 · 待人工复核 · 非正式成绩**:题集为代理初拟"
+            "(`queries_candidates_2026-12-15.csv`),尚未经主人逐条复核;"
+            "不得作为论文正式成绩,也不得与正式题集(`queries.csv`)成绩混排。",
+            f"> 生成:{date.today().isoformat()} · 脚本 `eval/scripts/retrieval_eval.py --candidate` · "
+            "逐条只读检索,不写库",
+            f"> 题集:`{shown_queries}` · 正例 {overall.get('n', 0)} 条 · "
+            f"检索深度 top_k={top_k}(报告 R@5/R@10/MRR@10)",
+            "> 链路:生产 `retrieve()`(pg_trgm 词法 + pgvector 向量 + RRF k=60 + small-to-big),"
+            "与 `POST /api/search` 同一条",
+            "",
+            "## 环境",
+            "",
+            "| 项 | 值 |",
+            "|---|---|",
+            f"| git | `{git['head']}`({'工作树有未提交改动' if git['dirty_files'] else '工作树干净'}"
+            f"，{git['dirty_files']} 项) |",
+            f"| 嵌入模型 | `{EMBEDDING_MODEL}`(查询侧 `embed_query` 指令感知) |",
+            f"| 语料 | active {corpus.get('notes_active', '?')} 篇 / archived "
+            f"{corpus.get('notes_archived', '?')} 篇 / 父块 {corpus.get('parents', '?')} / "
+            f"子块 {corpus.get('children', '?')} / 当前模型向量 {corpus.get('embeddings', '?')} 条 |",
+            f"| owner_id | {owner_id} |",
+            "| 题集性质 | **候选(代理初拟·待主人复核·非正式成绩)** |",
+            "",
+        ]
+        if coverage is not None:
+            active = coverage.get("active", 0)
+            covered = coverage.get("covered", 0)
+            rate = covered / active * 100 if active else 0.0
+            lines += [
+                "## 候选集覆盖",
+                "",
+                "| 项 | 值 |",
+                "|---|---|",
+                f"| active 笔记 | {active} 篇 |",
+                f"| 题集覆盖笔记(`expected_note_title` 并集) | **{covered}/{active}({rate:.1f}%)** |",
+                f"| 正例题量 | {overall.get('n', 0)} 条 |",
+                "| 标注状态 | 候选·代理初拟·待主人复核 |",
+                "| 负例 | 无(候选集仅正例;负例口径见 `negative_eval.py` 的 25 条) |",
+                "",
+            ]
+            if coverage.get("uncovered"):
+                lines.append(
+                    "未被覆盖的 active 笔记:"
+                    + "、".join(_md_escape(t) for t in coverage["uncovered"])
+                )
+                lines.append("")
+        lines += [
+            "## 汇总",
+            "",
+            "| 指标 | 值 | 分子/分母 |",
+            "|---|---|---|",
+        ]
+    else:
+        lines = [
+            "# 生产混合检索评测(retrieval_eval)",
+            "",
+            f"> 生成:{date.today().isoformat()} · 脚本 `eval/scripts/retrieval_eval.py` · "
+            f"逐条只读检索,不写库",
+            f"> 题集:`{shown_queries}` · 正例 {overall.get('n', 0)} 条 · "
+            f"检索深度 top_k={top_k}(报告 R@5/R@10/MRR@10)",
+            "> 链路:生产 `retrieve()`(pg_trgm 词法 + pgvector 向量 + RRF k=60 + small-to-big),"
+            "与 `POST /api/search` 同一条",
+            "",
+            "## 环境",
+            "",
+            "| 项 | 值 |",
+            "|---|---|",
+            f"| git | `{git['head']}`({'工作树有未提交改动' if git['dirty_files'] else '工作树干净'}"
+            f"，{git['dirty_files']} 项) |",
+            f"| 嵌入模型 | `{EMBEDDING_MODEL}`(查询侧 `embed_query` 指令感知) |",
+            f"| 语料 | active {corpus.get('notes_active', '?')} 篇 / archived "
+            f"{corpus.get('notes_archived', '?')} 篇 / 父块 {corpus.get('parents', '?')} / "
+            f"子块 {corpus.get('children', '?')} / 当前模型向量 {corpus.get('embeddings', '?')} 条 |",
+            f"| owner_id | {owner_id} |",
+            "",
+            "## 汇总",
+            "",
+            "| 指标 | 值 | 分子/分母 |",
+            "|---|---|---|",
+        ]
     n = overall.get("n", 0)
     for key, label in (
         ("recall@5", "R@5"),
@@ -312,6 +450,24 @@ def build_report(
                 f"{_pct(sub['recall@10'])} | {sub['mrr@10']:.3f} |"
             )
 
+    if candidate:
+        by_topic: dict[str, list[int | None]] = {}
+        for row in result["per_query"]:
+            by_topic.setdefault(row.get("topic") or "(无标签)", []).append(row["rank"])
+        lines += [
+            "",
+            "## 按主题(笔记首个标签;多答案题按首个期望标题)",
+            "",
+            "| 主题 | n | R@5 | R@10 | MRR@10 |",
+            "|---|---|---|---|---|",
+        ]
+        for topic, ranks in sorted(by_topic.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            sub = summarize_ranks(ranks, k_recall=K_RECALL, k_mrr=K_MRR)
+            lines.append(
+                f"| {_md_escape(topic)} | {sub['n']} | {_pct(sub['recall@5'])} | "
+                f"{_pct(sub['recall@10'])} | {sub['mrr@10']:.3f} |"
+            )
+
     lines += [
         "",
         "## 逐条",
@@ -323,9 +479,61 @@ def build_report(
         rank = f"**{row['rank']}**" if row["rank"] else "未命中(top10)"
         lines.append(
             f"| {row['qid']} | {row['kind']} | {rank} | {row['elapsed_ms']}ms | "
-            f"{row['top1_note']} | {row['top1_path']} | "
-            f"{row['hit_path'] or '—'} |"
+            f"{_md_escape(row['top1_note'])} | {_md_escape(row['top1_path'])} | "
+            f"{_md_escape(row['hit_path']) or '—'} |"
         )
+
+    if candidate:
+        r5_miss = [
+            row for row in result["per_query"] if row["rank"] is None or row["rank"] > 5
+        ]
+        top10_miss = [row for row in result["per_query"] if row["rank"] is None]
+        lines += [
+            "",
+            "## 未命中清单",
+            "",
+            f"### R@5 未进前 5(共 {len(r5_miss)} 条)",
+            "",
+        ]
+        if r5_miss:
+            lines += [
+                "| qid | kind | 主题 | 名次 | query | top1 笔记/小节 | 期望笔记/小节(首条) |",
+                "|---|---|---|---|---|---|---|",
+            ]
+            for row in sorted(r5_miss, key=lambda r: (r["rank"] is None, r["rank"] or 99)):
+                rank = f"**{row['rank']}**" if row["rank"] else "未命中(top10)"
+                exp_label = _expected_label(
+                    row.get("expected_titles") or "", row.get("expected_paths") or ""
+                )
+                lines.append(
+                    f"| {row['qid']} | {row['kind']} | {_md_escape(row.get('topic'))} | {rank} | "
+                    f"{_md_escape(row['query'])} | "
+                    f"{_md_escape(_top1_label(row['top1_note'], row['top1_path']))} | "
+                    f"{_md_escape(exp_label)} |"
+                )
+        else:
+            lines.append("(无)")
+        lines += [
+            "",
+            f"### top10 完全未命中(共 {len(top10_miss)} 条)",
+            "",
+        ]
+        if top10_miss:
+            lines += [
+                "| qid | kind | query | top1 笔记/小节 | 期望笔记/小节(首条) |",
+                "|---|---|---|---|---|",
+            ]
+            for row in top10_miss:
+                exp_label = _expected_label(
+                    row.get("expected_titles") or "", row.get("expected_paths") or ""
+                )
+                lines.append(
+                    f"| {row['qid']} | {row['kind']} | {_md_escape(row['query'])} | "
+                    f"{_md_escape(_top1_label(row['top1_note'], row['top1_path']))} | "
+                    f"{_md_escape(exp_label)} |"
+                )
+        else:
+            lines.append("(无)")
 
     if result["negatives"]:
         lines += [
@@ -341,9 +549,52 @@ def build_report(
         for row in result["negatives"]:
             rrf = f"{row['top1_rrf']:.6f}" if row["top1_rrf"] is not None else "—"
             lines.append(
-                f"| {row['qid']} | {row['top1_note']} | {row['top1_path']} | {rrf} | "
-                f"{row['elapsed_ms']}ms |"
+                f"| {row['qid']} | {_md_escape(row['top1_note'])} | "
+                f"{_md_escape(row['top1_path'])} | {rrf} | {row['elapsed_ms']}ms |"
             )
+
+    if candidate:
+        lines += [
+            "",
+            "## 口径说明(不可混用)",
+            "",
+            "- 本报告是**候选题集**基线:候选题为代理初拟,未经主人逐条复核,"
+            "**不是论文正式成绩**;复核转正后以正式题集 `queries.csv` 重跑为准。",
+            "- 正式题集(18 正例、多答案口径)现行生产混合检索成绩见 "
+            "`eval/runs/retrieval_eval_2026-12-15_multigold.md`;与本报告不可混排对比。",
+            "- 历史 94.4%(bge 15 篇纯向量)与 63.2%(Qwen3 换装 spike 19 题)同样不可与"
+            "本报告或正式成绩混排。",
+            "",
+            "## 已知局限",
+            "",
+            "- **候选未经人工复核**:期望小节与多答案备选均为代理按库内正文初判;"
+            "主人复核可能判「勉强/不对」或改锚小节,指标会随之变化。",
+            "- **覆盖含残留占位题**:81/81 的机械覆盖包含 8 条测试残留/探针/冒烟占位候选"
+            "(#27、#70、#14805、#14807–#14811;note 列已标「建议清出/复核清出」);若清出语料,"
+            "应从候选集移除对应题并重算覆盖与指标。",
+            "- **按主题取首个标签**:多标签笔记(如工程架构+AI)只按第一个标签归类,"
+            "主题分项各行之和等于题量而非笔记篇数。",
+            "- **题量与标注粒度**:94 条候选均为正例,无候选负例;多答案题共用一条题,"
+            "不是每篇笔记各自一条。",
+            "- **无 Precision@k / nDCG**:只有 R@k / MRR / top1;不能据此评估「不该答」。",
+            "- **检索深度**:top_k=10 是为 R@10/MRR@10;生产 API 默认 top_k=5,链路/参数不变。",
+            "- **耗时**:单次实测,含数据库往返与模型推理;受 DB/GPU 状态影响,不是压力测试。",
+            "",
+            "## 复现",
+            "",
+            "```powershell",
+            "cd backend",
+            "uv run python ..\\eval\\scripts\\check_query_candidates.py",
+            "uv run python ..\\eval\\scripts\\retrieval_eval.py --queries ..\\eval\\queries\\"
+            "queries_candidates_2026-12-15.csv --candidate --json "
+            "--report ..\\eval\\runs\\retrieval_candidates_eval_2026-12-15.md",
+            "```",
+            "",
+            "要求:docker compose 的 db/redis 在跑;`.env` 的 `EMBEDDING_MODEL_PATH` 指向本地 "
+            "Qwen3-Embedding-0.6B;API 服务不需要启动。",
+            "",
+        ]
+        return "\n".join(lines)
 
     lines += [
         "",
@@ -357,22 +608,23 @@ def build_report(
         "| 中文 R@5 63.2%(19 题),`eval/runs/embed_model_switch_2026-11-29.md` | 2026-11-29 换装 spike,"
         "1752 子块 / 1099 父块,中文 19 条,纯向量 | 语料/题集不同,且当时 q08/q18 陈旧标签未修;"
         "**不是现行生产成绩** |",
-        "| R@5 77.8%(14/18),R@10 83.3%,top1 38.9% | 2026-12-15 验收临时脚本,同一 18 题,"
-        "修复前(q08 期望仍是旧标题、q18 同样陈旧) | 本次 88.9% 是修正 q08/q18 两个陈旧标签后的值;"
-        "上升来自修标签,不是检索链路变化 |",
+        "| 单答案口径 88.9%(16/18),R@10 94.4%,MRR 0.586,top1 44.4%,"
+        "`eval/runs/retrieval_eval_2026-12-15.md` | 2026-12-15 同一 18 题,多答案扩展**之前** | "
+        "多答案扩展(q06/q07/q09/q10/q13/q16/q17/q18)后为本次报告值;差异来自标注口径,不是检索链路变化 |",
         "",
-        "**引用口径**:现行生产混合检索成绩 = 本报告(88.9% / 94.4% / 0.586 / 44.4%),"
-        "2026-12-15,81 篇,18 条正例,Qwen3-Embedding-0.6B。历史 94.4% 必须标「bge 时代 15 篇纯向量」,"
-        "63.2% 必须标「换装 spike 19 题」。",
+        "**引用口径**:现行生产混合检索成绩 = 本报告(多答案口径),2026-12-15,81 篇,18 条正例,"
+        "Qwen3-Embedding-0.6B。历史 94.4% 必须标「bge 时代 15 篇纯向量」,63.2% 必须标"
+        "「换装 spike 19 题」。",
         "",
         "## 已知局限",
         "",
         "- **样本小**:18 条正例,1 条 = 5.6 个百分点;R@5 的 95% 区间很宽(本脚本未计算)。",
-        "- **覆盖窄**:题集只覆盖 7/81 篇 active 笔记(8.6%),集中在 7 篇旧笔记(156–162),"
-        "结论不能外推全库(见 `eval/analysis/retrieval_coverage_2026-12-15.md`)。",
-        "- **单相关标注 + 同主题多笔记**:q06/q17 的 top1 是 #6002《闭包到底是什么?用大白话解释》"
-        "(期望 #156),q13 的 top1 是 #156 的「节流/防抖」节(期望 #158);按单相关口径记未命中,"
-        "但语义上另一篇笔记已给出对应内容,可能低估真实可用性(待主人裁决多答案标注口径)。",
+        "- **覆盖仍窄**:18 条正式正例以 7 篇原题笔记为主,多答案扩展另引用 #6002/#433/#6006 三篇,"
+        "期望标题并集覆盖 10/81 篇;全库 81 篇覆盖的候选基线见 "
+        "`eval/runs/retrieval_candidates_eval_2026-12-15.md`(待主人复核·非正式成绩)。",
+        "- **多答案口径**:2026-12-15 起同一问题的多篇/多节可接受答案全部列入"
+        "(`expected_note_title`/`expected_heading_path` 用 `||`,按路径面包屑根配对标题);"
+        "口径与历史单答案成绩不可直接比较;备选是否成立仍待主人复核。",
         "- **无 Precision@k / nDCG**:只有 R@k / MRR / top1;负例只附 q20 top1 诊断,"
         "不能据此评估「不该答」(由 negative_eval.py 负责)。",
         "- **检索深度**:top_k=10 是为 R@10/MRR@10;生产 API 默认 top_k=5,链路/参数不变。",
@@ -398,12 +650,18 @@ def main() -> int:
     ap.add_argument("--owner-id", type=int, default=1, help="租户 owner_id(默认 1)")
     ap.add_argument("--top-k", type=int, default=10, help="检索深度(默认 10,R@10/MRR@10 需要)")
     ap.add_argument("--include-negative", action="store_true", help="附带 kind=negative 的 top1 诊断")
+    ap.add_argument(
+        "--candidate",
+        action="store_true",
+        help="按候选题集报告口径输出(顶部非正式成绩警示+覆盖篇数+按主题+未命中清单)",
+    )
     ap.add_argument("--json", action="store_true", help="额外把结构化结果打到 stdout")
     ap.add_argument("--report", default=None, help="把 Markdown 报告写到该路径")
     args = ap.parse_args()
 
     queries_path = Path(args.queries)
-    queries = load_queries(queries_path)
+    all_queries = load_queries(queries_path)
+    queries = all_queries
     if not args.include_negative:
         queries = [q for q in queries if not q["is_negative"]]
     if not any(not q["is_negative"] for q in queries):
@@ -411,7 +669,11 @@ def main() -> int:
         return 1
 
     corpus = asyncio.run(corpus_stats(args.owner_id))
-    result = asyncio.run(evaluate(queries, owner_id=args.owner_id, top_k=args.top_k))
+    topics = asyncio.run(note_topics(args.owner_id)) if args.candidate else None
+    coverage = asyncio.run(coverage_stats(all_queries, args.owner_id)) if args.candidate else None
+    result = asyncio.run(
+        evaluate(queries, owner_id=args.owner_id, top_k=args.top_k, topics=topics)
+    )
     git = git_info()
 
     print("\n" + "=" * 72)
@@ -433,6 +695,8 @@ def main() -> int:
         corpus=corpus,
         git=git,
         result=result,
+        candidate=args.candidate,
+        coverage=coverage,
     )
     if args.report:
         out = Path(args.report)
@@ -447,6 +711,8 @@ def main() -> int:
             "model": EMBEDDING_MODEL,
             "corpus": corpus,
             "queries": str(queries_path),
+            "candidate": args.candidate,
+            "coverage": coverage,
             "top_k": args.top_k,
             **result,
         }

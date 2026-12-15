@@ -18,7 +18,7 @@ uv run python ..\eval\scripts\<脚本名>
 | 目录 | 是什么 | 能不能删 |
 |---|---|---|
 | `inputs\` | 考卷原料：样本、金标准标注、候选池 | **不能**（金标准丢了要重标） |
-| `queries\` | 题集：19 行 = q01-q18 正例 + q20 内嵌负例；另负例 CSV 24 行（总量 25）；**2026-12-15 修 q08/q18 因笔记整理而陈旧的标题标签**（同一小节，只改标签，note 列留修订记录） | **不能**（人工标的期望；`negative_form_snapshot.json` 是形态/哨兵基线快照，有 flag 别删，复核后用步 6 的 `--refresh-snapshot` 刷新） |
+| `queries\` | 题集：正式 `queries.csv` 19 行 = q01-q18 正例 + q20 内嵌负例（负例 CSV 另 24 行，总量 25）；**2026-12-15 修 q08/q18 陈旧标题标签 + 落地多答案口径（q06/q07/q09/q10/q13/q16/q17/q18 增补备选，note 列留依据）**；扩题候选 `queries_candidates_2026-12-15.csv` 94 条（覆盖 81/81 篇，**待复核未转正**）+ 复核单 `复核单_扩题_2026-12-15.md` | **不能**（人工标的期望；候选未经复核不得当正式题；`negative_form_snapshot.json` 是形态/哨兵基线快照，有 flag 别删，复核后用步 6 的 `--refresh-snapshot` 刷新） |
 | `runs\` | 脚本产物（preds/报告快照/区间）+ **带日期的人工审计实录**（spike/复核/换装报告，2026-11-22 起惯例） | preds 与 report 快照**随便删**（跑一下就回来）；**带日期的审计实录不删**（不可再生，是决策取证） |
 | `analysis\` | 结论：消融、缺陷台账 | 不删（论文引用） |
 
@@ -30,8 +30,9 @@ uv run python ..\eval\scripts\<脚本名>
 | 2 | `uv run python scripts\g2_eval.py` | `runs\preds_live.csv`：35 行**真** G1/G2 判定 | 终端逐行判定 | **花 ~7 万 token** |
 | 3 | `uv run python ..\eval\scripts\metrics.py` | `runs\report.md`：十节报告 | 文件头部加粗的**误拒率** | 免费 |
 | 4 | `uv run python ..\eval\scripts\bootstrap.py` | 屏幕打印：每个数字带**区间** | 误拒率 `[下界, 上界]` | 免费 |
-| 5 | `uv run python ..\eval\scripts\ablation.py` | **屏幕打印**（不写文件）：切块三档对比 | `[C]` 三档 R@5 表、`[E]` 逐条名次 | 免费，GPU 几分钟 |
-| 5b | `uv run python ..\eval\scripts\retrieval_eval.py --json --report ..\eval\runs\retrieval_eval_2026-12-15.md` | 生产混合检索（pg_trgm+pgvector+RRF，与 `/api/search` 同链路）的 R@5/R@10/MRR@10/top1 + 逐条名次/耗时 | 终端汇总行；报告写指定路径 | 免费（本地模型），需 db 在跑；不需要 API 服务 |
+| 5 | `uv run python ..\eval\scripts\ablation.py` | **屏幕打印**（不写文件）：切块三档对比（现行多答案口径 300 档 R@5 94.4%/R@10 100%/MRR 0.789） | `[C]` 三档 R@5 表、`[E]` 逐条名次 | 免费，GPU 几分钟 |
+| 5b | `uv run python ..\eval\scripts\retrieval_eval.py --json --report ..\eval\runs\retrieval_eval_2026-12-15_multigold.md` | 生产混合检索（pg_trgm+pgvector+RRF，与 `/api/search` 同链路）的 R@5/R@10/MRR@10/top1 + 逐条名次/耗时（现行多答案口径） | 终端汇总行；报告写指定路径 | 免费（本地模型），需 db 在跑；不需要 API 服务 |
+| 5c | `uv run python ..\eval\scripts\check_query_candidates.py` → `uv run python ..\eval\scripts\retrieval_eval.py --queries ..\eval\queries\queries_candidates_2026-12-15.csv --candidate --report ..\eval\runs\retrieval_candidates_eval_2026-12-15.md` | 候选集（94 条/81 篇，**待主人复核·非正式成绩**）期望路径自检 + 生产混合检索基线（按主题/kind/未命中清单） | `[ok] ... 81/81`；候选报告顶部警示 | 免费（本地模型），需 db 在跑 |
 | 6 | `uv run python ..\eval\scripts\negative_eval.py` | `runs\negative_report.md`：负例行为表（preflight v2 三段式+本地档） | PASS/FAIL（全 PASS=正常）；preflight 有 flag 先复核再跑 | 免费；`--refresh-snapshot` 复核虚惊后刷基线；`--live` 要后端+token |
 | 7 | `uv run python ..\eval\scripts\review_agent.py` | `runs\ai_review.csv` + `runs\ai_agreement.md`：**AI 盲审 35 样本 + 一致率 + 分歧裁决单** | 一致率行 + 分歧裁决单（你只裁决分歧） | 花 LLM token（用你设置页配的模型；`--mode candidates` 盲审候选池，`--compare` 免费重算一致率） |
 | 8 | `uv run python ..\eval\scripts\frame_eval.py` | 帧选择质量打分：无用帧混入率 / 有用帧召回率 / 零帧清单 | 三个汇总数字 + 逐条 PASS/FAIL；**FAIL 是题集抓到的真问题，不是脚本坏了** | 免费（只读库） |
@@ -39,10 +40,13 @@ uv run python ..\eval\scripts\<脚本名>
 | 10 | `uv run python ..\eval\scripts\quality_scan.py --llm` | CSV 追加 LLM 终审判定（确认/否决启发式 + 新发现） | 逐篇 `typo= frame= style=` 行 | **花 token（全库每篇 ≤1 次调用，44 篇约 12 万 token）；`--resume` 断点续跑** |
 | 11 | `uv run python ..\eval\scripts\quality_scan.py --report` | `runs\quality_scan_<日期>.md`：**分诊报告**（只列 flag + 量化指标 + 主人抽查包） | flag 清单 + 抽查包两节 | 免费 |
 
-**命中口径（2026-12-15 修正）**：`ablation.py` 与 `retrieval_eval.py` 共用
-`_retrieval_common.path_hit`——heading_path 必须相等，或实际是期望的更深子节；只有标题的祖先父块
-（如整篇笔记根块）不能顶替具体小节。回归自测：`uv run python ..\eval\scripts\test_eval_paths.py`（9 条）。
-`ablation.py` 的 `check_expected_paths` 也用同一口径，陈旧标签会直接报错并给出库内相近路径。
+**命中口径（2026-12-15 修正 + 多答案扩展）**：`ablation.py` 与 `retrieval_eval.py` 共用
+`_retrieval_common`——heading_path 必须相等，或实际是期望的更深子节；只有标题的祖先父块
+（如整篇笔记根块）不能顶替具体小节。**多答案**：同一问题多篇笔记/多小节可答时，`expected_note_title`/
+`expected_heading_path` 用 `||` 列全部备选，按路径面包屑根配对标题（避免标题×路径跨乘误判；同笔记
+跨节 q11/q12 不变）。回归自测：`uv run python ..\eval\scripts\test_eval_paths.py`（14 条）。
+`ablation.py` 的 `check_expected_paths` 与 `check_query_candidates.py` 也用同一口径，陈旧标签/缺失路径
+会直接报错并给出库内相近路径。
 
 **全库质检（2026-11-21 新增）**：AI 筛 100%、主人只看 flag 的分诊流程。步 9 免费可单独跑；步 10 是
 成本闸（每篇 ≤1 次调用），步 11 把 CSV 汇成报告。启发式词典在脚本头 `DOMAIN_DICT`/`COMMON_WORDS`
@@ -71,15 +75,20 @@ node scripts\probe_section_render.mjs
 
 > **先看口径再引数字**：94.4% 是 **2026-10-31 / bge-large-zh-v1.5 / 15 篇语料 / 纯向量**的历史值；
 > 2026-11-29 换装 Qwen3-Embedding-0.6B 后，现行语料是 81 篇。2026-12-15 已重跑纯向量与生产混合两路，
-> 报告分别在 `runs/ablation_qwen3_81notes_2026-12-15.md` 与 `runs/retrieval_eval_2026-12-15.md`。
+> **多答案口径**现行报告在 `runs/ablation_qwen3_81notes_2026-12-15_multigold.md` 与
+> `runs/retrieval_eval_2026-12-15_multigold.md`；同日单答案口径旧报告
+> `runs/ablation_qwen3_81notes_2026-12-15.md` / `runs/retrieval_eval_2026-12-15.md` 保留为历史口径。
+> 候选题集基线（94 条/81 篇，**待复核·非正式**）在 `runs/retrieval_candidates_eval_2026-12-15.md`。
 
 | 指标 | 基线值 | 出自哪步 |
 |---|---|---|
 | G2 误拒率（真跑，ok 口径） | **0/15 = 0%**（基线曾 53.3%） | 步 2+3 |
 | 误拒率置信区间（ok 口径全量） | **0/47 = 0%，95% CI [0%, 7.5%]** | 步 4 |
 | 误拒率置信区间（ok 口径 test 留出集） | 0/17 = 0%，95% CI [0%, 19.5%] | 步 4 |
-| 检索 R@5（300 档，**2026-12-15 现行，纯向量**） | **72.2%（13/18）**，R@10 94.4%，MRR@10 0.621，top1 50.0% | 步 5 |
-| 检索 R@5（**2026-12-15 现行，生产混合检索**） | **88.9%（16/18）**，R@10 94.4%，MRR@10 0.586，top1 44.4%，单条中位约 197ms | 步 5b |
+| 检索 R@5（300 档，**2026-12-15 现行，纯向量，多答案口径**） | **94.4%（17/18）**，R@10 100.0%，MRR@10 0.789，top1 66.7% | 步 5 |
+| 检索 R@5（**2026-12-15 现行，生产混合检索，多答案口径**） | **94.4%（17/18）**，R@10 100.0%，MRR@10 0.755，top1 66.7%，单条中位约 200ms | 步 5b |
+| 检索 R@5（同 81 篇**单答案口径**，2026-12-15 多答案扩展前） | 纯向量 72.2%/94.4%/0.621/50.0%；生产混合 88.9%/94.4%/0.586/44.4%——**历史口径，与多答案不可混用** | 步 5/5b |
+| 候选集基线（94 条/81 篇，**待主人复核·非正式成绩**） | 生产混合 R@5 **80.9%（76/94）**，R@10 96.8%（91/94），MRR@10 0.528，top1 30.9% | 步 5c |
 | 检索 R@5（**历史 bge 15 篇纯向量，2026-10-31**） | 94.4%（17/18），CI [83%, 100%]——**历史口径，不可当现行生产指标** | 步 5 |
 | 负例行为（25 条口径：CSV 24 + queries.csv 内嵌 q20） | preflight 三段全绿；本地档 gate 23 PASS / 2 WARN / 0 FAIL；live 判据「瞎引即 FAIL」 | 步 6 |
 | 负例瞎引率（live，**2026-11-23 现行报告**，严格判据） | **0/25 FAIL**（agent 档；严格判据下 1 条会改判，b03/b06 等诚实归因留档人工抽查） | 步 6 `--live` |
