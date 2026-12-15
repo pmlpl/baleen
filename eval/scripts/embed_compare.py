@@ -2,7 +2,9 @@
 
 离线口径,与 eval/scripts/ablation.py 的指标语义对齐:
 - 语料=全库子块(is_parent=false,active 笔记),子块余弦降序折成父块(TOP_CHILD=80);
-- 命中=父块 note_title ∈ 期望标题 且 heading_path 过 path_hit(去空白,相等或严格前缀);
+- 命中=父块 note_title ∈ 期望标题 且 heading_path 过 path_hit(去空白,相等或实际更深子节;
+  2026-12-15 起与 ablation 共用 `_retrieval_common.path_hit`,不再允许祖先块反向前缀。
+  历史报告生成时是双向前缀口径,重跑个别名次可能变化);
 - R@5/R@10(标题+路径双匹配)+ MRR@10;纯中文 19 条来自 queries/queries.csv;
 - 跨语言组 3 条新造(中文问英文笔记 12540「ComfyUI Workflows」),口径=笔记级命中(只对标题)。
 
@@ -14,7 +16,6 @@ from __future__ import annotations
 
 import csv
 import gc
-import re
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, ".")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _retrieval_common import norm_path, path_hit  # noqa: E402
 
 TOP_CHILD = 80  # 与 ablation.py 同口径
 

@@ -3,6 +3,96 @@
 > 岗位制：每个交付块标题写明「执行者」，同一个岗位换人不换记录。
 > 历届担任：`Trae-评测`（线 C 全阶段 + `stratified-v2`）→ `DSH-评测`（线 N）。
 
+## 2026-12-15 · Phase 2 第一批：检索评测修复 + 现行 81 篇重跑 · 执行者：DeepSeek 子代理（协调方派发，主人已批准）
+
+### 为什么做
+
+1. 2026-12-15 验收实测发现 `ablation.py` 的 `path_hit` 允许**祖先根父块反向前缀**：只有标题的
+   整篇根块能匹配其下任意深度的期望小节，导致 `check_expected_paths` 查不出 q08 的陈旧标签
+   （「最他妈实用的功能」早已被整理成「最实用的功能」），检索命中也可能被根块放水。
+2. q18 同类陈旧（「别他妈再用」→「别再用」），但旧自检同样没抓到。
+3. 仓库没有「现行生产混合检索（pg_trgm+pgvector+RRF）」的正式可复现评测脚本；历史 94.4% 是
+   bge 15 篇纯向量值，不能当现行成绩。
+4. 题集只覆盖 7/81 篇 active 笔记，需要把覆盖率缺口落成可复查的审计。
+
+### 产物
+
+| 动作 | 路径 | 说明 |
+|---|---|---|
+| 新增 | `eval/scripts/_retrieval_common.py` | 共享纯函数：`path_hit`（相等或实际更深子节；**禁止祖先反向前缀**）、`first_hit_rank`、`missing_expected_paths`、`summarize_ranks` |
+| 新增 | `eval/scripts/retrieval_eval.py` | 现行生产混合检索评测：直接调用 `app.service.retrieve.retriever.retrieve`（与 `POST /api/search` 同链路），输出 R@5/R@10/MRR@10/top1 + 逐条名次/耗时，支持 `--json` / `--report`；不另起服务器、不写库 |
+| 新增 | `eval/scripts/test_eval_paths.py` | 9 条回归自测（祖先块放水、q08/q18 陈旧标签、自检缺失、名次指标）；`uv run python ..\eval\scripts\test_eval_paths.py` 全过 |
+| 新增 | `eval/scripts/query_coverage.py` | 只读覆盖率审计：81 篇 / 覆盖 7 / 未覆盖 74，按标签/来源列空白与扩题候选（不编造标注） |
+| 改 | `eval/scripts/ablation.py` | 命中/自检改用 `_retrieval_common`；`check_expected_paths` 现在会抓陈旧路径并给出库内相近路径 |
+| 改 | `eval/scripts/embed_compare.py` | 同步共享 `path_hit`（历史 spike 脚本，重跑口径与 ablation 一致；历史报告生成时是双向前缀） |
+| 改 | `eval/queries/queries.csv` | 只修可证实的陈旧标题：q08「最他妈」→「最实」、q18「别他妈」→「别」；同一小节，note 列留 2026-12-15 修订依据 |
+| 新增 | `eval/runs/retrieval_eval_2026-12-15.md` | 生产混合检索正式报告（脚本生成，含环境/逐条/负例/复现） |
+| 新增 | `eval/runs/ablation_qwen3_81notes_2026-12-15.md` | 纯向量 200/300/400 正式报告（Qwen3、81 篇、修标签后） |
+| 新增 | `eval/analysis/retrieval_coverage_2026-12-15.md` | 覆盖率审计（7/81 = 8.6%；AI 24 篇覆盖 1、工程架构 16 篇覆盖 0 等） |
+| 改 | `eval/analysis/ablation.md` §13 | 追加 2026-12-15 现行重跑结论与不可比说明 |
+| 改 | `eval/analysis/report_ok_71_解读.md` | 51/57=89.5% → 52/57=91.2%（按报告原文更正，加更正注） |
+| 改 | `eval/README.md` | 94.4% 标为历史 bge 15 篇纯向量；新增现行纯向量/混合行与 5b 步；负例 4/25 标历史（11-23 为 0/25 FAIL）；补命中口径与自测命令 |
+| 改 | `STATUS.md` | 三处「旧 bge 行留库不参与检索」改为与 ADR 0012 一致（1452 行旧向量/3.5GB 权重已删，按 model 过滤）；速览补本批；基线数字 804 未动 |
+| 改 | `毕业处理内容\论文工作台\02-论文证据映射.md` | §0.2/§0.3/§4.3/§6.3 补现行数字、修复项与口径注 |
+| 改 | `毕业处理内容\论文工作台\99-进度日志.md` | 追加一行本批结果 |
+| 改 | `日志\2026-12-15.md` | 追加 §8 本批小节 |
+
+### 自测（原始结论）
+
+- 回归自测：`uv run python ..\eval\scripts\test_eval_paths.py` → **9/9 通过**（含「根父块不能匹配更深期望」、
+  q08/q18 陈旧标签、`missing_expected_paths`、`summarize_ranks`）。
+- **反证**：把 q08 期望临时改回旧标题跑 `ablation.py --queries <临时CSV>` → **exit=1**，
+  报「q08: 找不到父块 heading_path = …（最他妈实用的功能）…；库内相近: …（最实用的功能）…」；
+  旧口径下这条会被根父块放水静默通过。
+- 纯向量 300 档（`ablation.py --json`，81 篇 / 1259 父块 / 300 档 1685 可向量化子块）：
+  **R@5 72.2%（13/18）、R@10 94.4%（17/18）、MRR@10 0.621（全量 MRR 0.625）、top1 50.0%**；
+  200 档 61.1/83.3/0.509；400 档 66.7/88.9/0.560。300 档仍最优，维持 300。
+  修复前验收临时值为 66.7/83.3/0.561：q08 未命中→第 1、q18 未命中→第 6，是修标签/修口径。
+- 生产混合检索（`retrieval_eval.py`，同 81 篇 / 18 正例 / top_k=10）：
+  **R@5 88.9%（16/18）、R@10 94.4%（17/18）、MRR@10 0.586、top1 44.4%**；
+  单条检索中位 197.0ms / P95 226.8ms（单次实测，含 DB 往返；多次重跑中位 186–237ms 波动）。
+- 覆盖率：active **81** 篇，题集覆盖 **7** 篇（8.6%），未覆盖 **74** 篇；标签矩阵见审计报告。
+- `uv run ruff check app tests` / `uv run ruff format --check app tests`：通过（本批未改 backend）。
+- `uv run python -m pytest ../scripts/test_doc_lint_checks.py -q`：38 passed（doc_lint 机械闸自证）。
+- `python scripts/doc_lint.py`：**ERROR 0 / WARN 0**（本批改了 eval/STATUS/论文工作台/日志；无新增契约文档）。
+- 全量 pytest 基线：未新增 backend 测试，仍 **804 passed, 1 xfailed**（本批未跑全量，因 backend 零改动；
+  协调方提交前可按原流程复跑）。
+
+### 已知限制
+
+1. **样本小、覆盖窄**：18 条正例只覆盖 7/81 篇（8.6%），1 条 = 5.6pt；结论不能外推全库。
+2. **单相关标注**：同主题多笔记会低估真实可用性——q06/q17 期望 #156 闭包笔记，但 top1 是 #6002
+   《闭包到底是什么？用大白话解释》；q13 期望 #158 手写实战的防抖/节流，top1 是 #156 闭包笔记的
+   「节流和防抖」节。这些不是检索失败，而是标注口径（是否允许多篇可接受答案）未定。
+3. **纯向量 vs 混合**：ablation 是纯向量单路；生产混合报告才是用户实际链路。两份报告不可拼表。
+4. **重切块口径**：ablation 从 `notes.doc` 现场重切（300 档 1685 可向量化子块 + 336 skipped），
+   与库内 2022 子块/1986 向量不是同一集合；引用时必须写明哪套。
+5. **历史数字不可比**：94.4%（bge 15 篇）、63.2%（Qwen3 19 题 spike）、72.2%（本次 81 篇纯向量）、
+   88.9%（本次混合）四组语料/模型/题集/链路都不同。
+6. **耗时单次观测**：197.0ms 中位（多次重跑 186–237ms）受 DB/GPU 状态影响，不是压力测试；仓库仍无系统级并发/负载报告。
+7. **无 Precision@k/nDCG**：只有 R@k/MRR/top1，负例只有 q20 一条；不能据此评估「不该答」。
+
+### 待主人裁决
+
+1. **多篇同主题是否允许多个正确答案**：若允许，q06/q17/q13 应改多标题/多路径标注；若不允许，
+   需要先决定「哪篇是唯一权威」并可能清理重复笔记。本批未擅自改这些语义标签。
+2. **是否把题集扩到未覆盖标签**：审计报告给了候选（AI 24 篇仅覆盖 1、工程架构 16 篇覆盖 0、
+   财经/数理各 8 篇覆盖 0）；扩题是人工标注活，本批只出候选、不写 queries.csv。
+3. **测试/探针残留**：`临时探针说明:20261130141654` 等 9 篇无标签笔记是否清出评测语料（本批只排除候选，未删库）。
+4. **`retrieval_eval.py` 是否纳入固定 6 步**：本批在 eval/README 加了「5b」步；若认可可并入固定流程。
+5. **`path_hit` 收紧后的历史分数**：`ablation.md` §12 的历史 94.4% 不再可用旧脚本逐位复现（口径已变），
+   本批只在 §13 追加现行结果，未改 §12 数字本体。
+
+### 复现
+
+```powershell
+cd backend
+uv run python ..\eval\scripts\test_eval_paths.py                 # 9/9
+uv run python ..\eval\scripts\ablation.py --json                 # 纯向量 200/300/400
+uv run python ..\eval\scripts\retrieval_eval.py --json --report ..\eval\runs\retrieval_eval_2026-12-15.md
+uv run python ..\eval\scripts\query_coverage.py --report ..\eval\analysis\retrieval_coverage_2026-12-15.md
+```
+
 ## 2026-10-31 · G2 真跑评测（完整十节报告）+ 切块档位重跑（§8 校准）· 执行者：ZCode（主人批准）
 
 ### 产物

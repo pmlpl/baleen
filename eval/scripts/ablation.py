@@ -16,6 +16,9 @@
 - **不新增依赖**:asyncpg / numpy 随 backend 依赖已在。
 - 父块(小节)划分与档位无关:小节只由 heading / 表格 / 代码块边界决定,
   所以三档的候选父块集合完全相同,可比性来自这里。
+- **2026-12-15 命中口径修正**:heading_path 只允许「相等或实际是期望的更深子节」,
+  不再允许只有标题的祖先父块顶替具体小节(纯函数在 `_retrieval_common.path_hit`,
+  回归自测 `uv run python ..\\eval\\scripts\\test_eval_paths.py`)。
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import argparse
 import asyncio
 import contextlib
 import csv
+import difflib
 import json
 import re
 import statistics
@@ -40,6 +44,12 @@ for _p in (str(BACKEND_DIR), str(Path(__file__).resolve().parent)):
         sys.path.insert(0, _p)
 
 from _negcheck import run_check_embedded  # noqa: E402  方案 B:内嵌负例校验(negative_eval 共享)
+from _retrieval_common import (  # noqa: E402  与 retrieval_eval.py 共享同一命中口径
+    first_hit_rank,
+    missing_expected_paths,
+    norm_path,
+    summarize_ranks,
+)
 
 from app.core.config import get_settings  # noqa: E402
 from app.service.chunk import chunk as production_chunk  # noqa: E402
@@ -197,20 +207,6 @@ def build_corpus(notes: list[dict], tier: Tier) -> Corpus:
 # ---------------------------------------------------------------- 检索与指标
 
 
-def _norm_path(s: str | None) -> str:
-    return re.sub(r"\s+", "", s or "")
-
-
-def path_hit(actual: str | None, expected: str) -> bool:
-    """heading_path 对得上:完全相等,或一方是另一方的严格前缀(面包屑相邻级)。"""
-    a, e = _norm_path(actual), _norm_path(expected)
-    if not a or not e:
-        return False
-    if a == e:
-        return True
-    return a.startswith(e + ">") or e.startswith(a + ">")
-
-
 def rank_parents(scores: np.ndarray, children: list[ChildEntry]) -> list[int]:
     """子块按余弦降序 → 折成父块(同名次取最好),返回父块名次序列。"""
     order = np.argsort(-scores)[:TOP_CHILD]
@@ -238,13 +234,15 @@ def evaluate(
         ranked = rank_parents(scores, corpus.children)
         hit_rank = None
         if not q.is_negative:
-            for rank, pidx in enumerate(ranked, start=1):
-                parent = corpus.parents[pidx]
-                if parent.note_title not in q.expected_titles:
-                    continue
-                if any(path_hit(parent.heading_path, e) for e in q.expected_paths):
-                    hit_rank = rank
-                    break
+            # 命中口径共享 _retrieval_common.path_hit:实际路径 == 期望 或 实际更深子节
+            hit_rank = first_hit_rank(
+                (
+                    (corpus.parents[pidx].note_title, corpus.parents[pidx].heading_path or "")
+                    for pidx in ranked
+                ),
+                q.expected_titles,
+                q.expected_paths,
+            )
         top1 = corpus.parents[ranked[0]] if ranked else None
         per_query.append(
             {
@@ -260,17 +258,10 @@ def evaluate(
         )
 
     def _summary(indices: list[int]) -> dict:
-        ranks = [per_query[i]["hit_rank"] for i in indices]
-        n = len(indices)
-        if n == 0:
-            return {"n": 0}
-        out: dict = {"n": n}
-        for k in K_RECALL:
-            out[f"recall@{k}"] = sum(1 for r in ranks if r is not None and r <= k) / n
-        out[f"mrr@{K_MRR}"] = sum(1.0 / r for r in ranks if r is not None and r <= K_MRR) / n
-        # 全量 MRR(不设截断):名字带 rank 上限会让答辩解释变复杂,这里额外给一个
-        out["mrr"] = sum(1.0 / r for r in ranks if r is not None) / n
-        return out
+        # 共享纯函数:Recall@5/@10、MRR@10、全量 MRR(不截断)与 top1 命中率
+        return summarize_ranks(
+            [per_query[i]["hit_rank"] for i in indices], k_recall=K_RECALL, k_mrr=K_MRR
+        )
 
     overall = _summary(positives)
     by_kind = {}
@@ -394,6 +385,8 @@ def check_expected_paths(notes: list[dict], queries: list[Query]) -> list[str]:
     """自检:每条正例的 expected_heading_path 必须能在库里的父块上找到。
 
     找不到说明题面写错了(或笔记没导进来),那这条 query 永远不可能命中 —— 必须先修。
+    匹配口径与检索命中一致(``_retrieval_common.path_hit``):只有标题的根父块**不能**
+    顶替更深的具体小节。2026-12-15 前这里的反向前缀匹配让 q08 的陈旧标签逃过自检。
     """
     corpus = build_corpus(notes, TIERS[1])  # 300 档 = 生产档,父块集合与档位无关
     actual = [(p.note_title, p.heading_path or "") for p in corpus.parents]
@@ -401,11 +394,18 @@ def check_expected_paths(notes: list[dict], queries: list[Query]) -> list[str]:
     for q in queries:
         if q.is_negative:
             continue
-        for expected in q.expected_paths:
-            if not any(
-                title in q.expected_titles and path_hit(path, expected) for title, path in actual
-            ):
-                problems.append(f"{q.qid}: 找不到父块 heading_path = {expected}")
+        missing = missing_expected_paths(actual, q.expected_titles, q.expected_paths)
+        if not missing:
+            continue
+        # 报错时给同笔记的相近路径:陈旧标题(被编辑整理改过)一眼能看出来
+        candidates = [path for title, path in actual if title in q.expected_titles]
+        by_norm = {norm_path(path): path for path in candidates}
+        for expected in missing:
+            near = difflib.get_close_matches(
+                norm_path(expected), list(by_norm), n=2, cutoff=0.5
+            )
+            hint = ("；库内相近: " + " / ".join(by_norm[n] for n in near)) if near else ""
+            problems.append(f"{q.qid}: 找不到父块 heading_path = {expected}{hint}")
     return problems
 
 

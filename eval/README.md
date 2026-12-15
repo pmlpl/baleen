@@ -18,11 +18,11 @@ uv run python ..\eval\scripts\<脚本名>
 | 目录 | 是什么 | 能不能删 |
 |---|---|---|
 | `inputs\` | 考卷原料：样本、金标准标注、候选池 | **不能**（金标准丢了要重标） |
-| `queries\` | 题集：正例 19（q01-q18 + q20 内嵌负例）+ 负例 CSV 24 行（总量 25） | **不能**（人工标的期望；`negative_form_snapshot.json` 是形态/哨兵基线快照，有 flag 别删，复核后用步 6 的 `--refresh-snapshot` 刷新） |
+| `queries\` | 题集：19 行 = q01-q18 正例 + q20 内嵌负例；另负例 CSV 24 行（总量 25）；**2026-12-15 修 q08/q18 因笔记整理而陈旧的标题标签**（同一小节，只改标签，note 列留修订记录） | **不能**（人工标的期望；`negative_form_snapshot.json` 是形态/哨兵基线快照，有 flag 别删，复核后用步 6 的 `--refresh-snapshot` 刷新） |
 | `runs\` | 脚本产物（preds/报告快照/区间）+ **带日期的人工审计实录**（spike/复核/换装报告，2026-11-22 起惯例） | preds 与 report 快照**随便删**（跑一下就回来）；**带日期的审计实录不删**（不可再生，是决策取证） |
 | `analysis\` | 结论：消融、缺陷台账 | 不删（论文引用） |
 
-## 自己跑一遍（按序 6 步）
+## 自己跑一遍（按序 1–11；5b 是 2026-12-15 新增的生产混合检索评测）
 
 | 步 | 命令（接上面的 cd） | 出什么 | 看哪行 | 花钱 |
 |---|---|---|---|---|
@@ -31,12 +31,18 @@ uv run python ..\eval\scripts\<脚本名>
 | 3 | `uv run python ..\eval\scripts\metrics.py` | `runs\report.md`：十节报告 | 文件头部加粗的**误拒率** | 免费 |
 | 4 | `uv run python ..\eval\scripts\bootstrap.py` | 屏幕打印：每个数字带**区间** | 误拒率 `[下界, 上界]` | 免费 |
 | 5 | `uv run python ..\eval\scripts\ablation.py` | **屏幕打印**（不写文件）：切块三档对比 | `[C]` 三档 R@5 表、`[E]` 逐条名次 | 免费，GPU 几分钟 |
+| 5b | `uv run python ..\eval\scripts\retrieval_eval.py --json --report ..\eval\runs\retrieval_eval_2026-12-15.md` | 生产混合检索（pg_trgm+pgvector+RRF，与 `/api/search` 同链路）的 R@5/R@10/MRR@10/top1 + 逐条名次/耗时 | 终端汇总行；报告写指定路径 | 免费（本地模型），需 db 在跑；不需要 API 服务 |
 | 6 | `uv run python ..\eval\scripts\negative_eval.py` | `runs\negative_report.md`：负例行为表（preflight v2 三段式+本地档） | PASS/FAIL（全 PASS=正常）；preflight 有 flag 先复核再跑 | 免费；`--refresh-snapshot` 复核虚惊后刷基线；`--live` 要后端+token |
 | 7 | `uv run python ..\eval\scripts\review_agent.py` | `runs\ai_review.csv` + `runs\ai_agreement.md`：**AI 盲审 35 样本 + 一致率 + 分歧裁决单** | 一致率行 + 分歧裁决单（你只裁决分歧） | 花 LLM token（用你设置页配的模型；`--mode candidates` 盲审候选池，`--compare` 免费重算一致率） |
 | 8 | `uv run python ..\eval\scripts\frame_eval.py` | 帧选择质量打分：无用帧混入率 / 有用帧召回率 / 零帧清单 | 三个汇总数字 + 逐条 PASS/FAIL；**FAIL 是题集抓到的真问题，不是脚本坏了** | 免费（只读库） |
 | 9 | `uv run python ..\eval\scripts\quality_scan.py --stats --scan` | 终端：全库分层统计 + 启发式嫌疑（错字/废帧/口语残留） | `[scan]` 行的条数；明细在 `runs\quality_scan_<日期>.csv` | 免费（只读库） |
 | 10 | `uv run python ..\eval\scripts\quality_scan.py --llm` | CSV 追加 LLM 终审判定（确认/否决启发式 + 新发现） | 逐篇 `typo= frame= style=` 行 | **花 token（全库每篇 ≤1 次调用，44 篇约 12 万 token）；`--resume` 断点续跑** |
 | 11 | `uv run python ..\eval\scripts\quality_scan.py --report` | `runs\quality_scan_<日期>.md`：**分诊报告**（只列 flag + 量化指标 + 主人抽查包） | flag 清单 + 抽查包两节 | 免费 |
+
+**命中口径（2026-12-15 修正）**：`ablation.py` 与 `retrieval_eval.py` 共用
+`_retrieval_common.path_hit`——heading_path 必须相等，或实际是期望的更深子节；只有标题的祖先父块
+（如整篇笔记根块）不能顶替具体小节。回归自测：`uv run python ..\eval\scripts\test_eval_paths.py`（9 条）。
+`ablation.py` 的 `check_expected_paths` 也用同一口径，陈旧标签会直接报错并给出库内相近路径。
 
 **全库质检（2026-11-21 新增）**：AI 筛 100%、主人只看 flag 的分诊流程。步 9 免费可单独跑；步 10 是
 成本闸（每篇 ≤1 次调用），步 11 把 CSV 汇成报告。启发式词典在脚本头 `DOMAIN_DICT`/`COMMON_WORDS`
@@ -61,16 +67,23 @@ node scripts\probe_section_render.mjs
 步 3 的报告默认用步 1 的占位 preds——**要看真成绩，用步 2 的**：
 `uv run python ..\eval\scripts\metrics.py --preds ..\eval\runs\preds_live.csv`
 
-## 该看到的数字（2026-11 基线，供对照）
+## 该看到的数字（历史基线与 2026-12-15 现行值对照）
+
+> **先看口径再引数字**：94.4% 是 **2026-10-31 / bge-large-zh-v1.5 / 15 篇语料 / 纯向量**的历史值；
+> 2026-11-29 换装 Qwen3-Embedding-0.6B 后，现行语料是 81 篇。2026-12-15 已重跑纯向量与生产混合两路，
+> 报告分别在 `runs/ablation_qwen3_81notes_2026-12-15.md` 与 `runs/retrieval_eval_2026-12-15.md`。
 
 | 指标 | 基线值 | 出自哪步 |
 |---|---|---|
 | G2 误拒率（真跑，ok 口径） | **0/15 = 0%**（基线曾 53.3%） | 步 2+3 |
 | 误拒率置信区间（ok 口径全量） | **0/47 = 0%，95% CI [0%, 7.5%]** | 步 4 |
 | 误拒率置信区间（ok 口径 test 留出集） | 0/17 = 0%，95% CI [0%, 19.5%] | 步 4 |
-| 检索 R@5（300 档生产配置） | 94.4%，CI [83%, 100%] | 步 5 |
+| 检索 R@5（300 档，**2026-12-15 现行，纯向量**） | **72.2%（13/18）**，R@10 94.4%，MRR@10 0.621，top1 50.0% | 步 5 |
+| 检索 R@5（**2026-12-15 现行，生产混合检索**） | **88.9%（16/18）**，R@10 94.4%，MRR@10 0.586，top1 44.4%，单条中位约 197ms | 步 5b |
+| 检索 R@5（**历史 bge 15 篇纯向量，2026-10-31**） | 94.4%（17/18），CI [83%, 100%]——**历史口径，不可当现行生产指标** | 步 5 |
 | 负例行为（25 条口径：CSV 24 + queries.csv 内嵌 q20） | preflight 三段全绿；本地档 gate 23 PASS / 2 WARN / 0 FAIL；live 判据「瞎引即 FAIL」 | 步 6 |
-| 负例瞎引率（live，严格判据） | 4/25，95% CI [4.5%, 36.1%]（Clopper-Pearson）——4 条定性：b03/b06 诚实自答被误伤、f02 引用纠错属设计预期、f03 部分假引用待主人裁决；全批未联网根因=Tavily key HTTP 432；Tavily 恢复后复跑预期回落（0/25 口径 = [0%, 13.7%]） | 步 6 `--live` |
+| 负例瞎引率（live，**2026-11-23 现行报告**，严格判据） | **0/25 FAIL**（agent 档；严格判据下 1 条会改判，b03/b06 等诚实归因留档人工抽查） | 步 6 `--live` |
+| 负例瞎引率（**历史批，勿引为现行**） | 4/25，95% CI [4.5%, 36.1%]（Clopper-Pearson）——决策树时代 + 全批未联网根因 Tavily key HTTP 432；4 条定性见 `runs/negative_report.md` 之前的批次记录 | 步 6 `--live` |
 
 数字和基线差一点别慌：真跑（步 2）是 LLM 判定，有微小波动是正常的；差很多才需要叫我。
 
